@@ -1,0 +1,119 @@
+% CiteGuard architecture: a typeset version of the Mermaid diagram in README.md
+% ("Architecture"), for papers, the report and slides. It shows the same services
+% and connections; the OpenTelemetry edges are drawn as a marker on each service
+% that sends traces. Change both diagrams together.
+%
+% Build (TeX Live with standalone, pgf/TikZ, lmodern and tex-gyre):
+%   cd docs/figures && pdflatex architecture.tex
+\documentclass[tikz,border=8pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{tgpagella}
+\usetikzlibrary{arrows.meta,calc,fit,backgrounds}
+
+\definecolor{navy}{HTML}{23324D}
+\definecolor{ink}{HTML}{2B2723}
+\definecolor{datac}{HTML}{6B645C}
+\definecolor{bandA}{HTML}{F4F1EB}
+\definecolor{bandB}{HTML}{FBFAF7}
+\definecolor{storefill}{HTML}{E8EDF5}
+\definecolor{storetop}{HTML}{D5DEEC}
+\definecolor{trace}{HTML}{A8432F}
+
+\tikzset{
+  box/.style={draw=navy, line width=0.6pt, fill=white, rounded corners=1.5pt,
+    minimum width=3.3cm, minimum height=1.05cm, align=center, inner sep=3pt},
+  wide/.style={box, minimum width=3.2cm},
+  msg/.style={-{Latex[length=2.3mm,width=1.6mm]}, navy, line width=0.75pt},
+  dat/.style={-{Latex[length=2.1mm,width=1.5mm]}, datac, line width=0.6pt},
+  datboth/.style={{Latex[length=2.1mm,width=1.5mm]}-{Latex[length=2.1mm,width=1.5mm]}, datac, line width=0.6pt},
+  lbl/.style={font=\footnotesize\itshape, text=ink, inner sep=2pt},
+  tier/.style={font=\footnotesize\scshape, text=datac, anchor=east},
+}
+% node text: title, then a smaller italic description
+\newcommand{\nt}[2]{{\small\textbf{#1}}\\[-1pt]{\footnotesize\itshape #2}}
+% telemetry marker at a node's top right corner
+\newcommand{\traced}[1]{\fill[trace] ($(#1.north east)+(-0.17,-0.17)$) circle (1.9pt);}
+% a database cylinder: name, centre x, centre y, width, height, text
+\newcommand{\db}[6]{%
+  \pgfmathsetmacro{\L}{#2-#4/2}\pgfmathsetmacro{\R}{#2+#4/2}%
+  \pgfmathsetmacro{\T}{#3+#5/2}\pgfmathsetmacro{\B}{#3-#5/2}%
+  \pgfmathsetmacro{\rx}{#4/2}%
+  \filldraw[draw=navy, line width=0.6pt, fill=storefill]
+    (\L,\T) -- (\L,\B) arc[start angle=180, end angle=360, x radius=\rx, y radius=0.16]
+    -- (\R,\T) arc[start angle=0, end angle=180, x radius=\rx, y radius=0.16] -- cycle;
+  \filldraw[draw=navy, line width=0.6pt, fill=storetop] (#2,\T) ellipse[x radius=\rx, y radius=0.16];
+  \node[align=center] (#1) at (#2,#3-0.08) {#6};
+  \coordinate (#1-top) at (#2,\T+0.16);
+}
+
+\begin{document}
+\begin{tikzpicture}[line join=round]
+% ---- tiers -------------------------------------------------------------
+\def\xl{-2.6}\def\xr{17.5}
+\foreach \top/\bot/\c in {12.95/11.05/bandB, 11.05/9.15/bandA, 9.15/7.25/bandB,
+                          7.25/5.30/bandA, 5.30/2.85/bandB, 2.85/0.45/bandA}
+  \fill[\c] (\xl,\bot) rectangle (\xr,\top);
+\foreach \y/\t in {12.0/Client, 10.1/API, 8.2/Messaging, 6.3/Workers, 4.2/Tools, 1.6/Storage}
+  \node[tier] at (-0.85,\y) {\t};
+
+% ---- services ----------------------------------------------------------
+\node[wide] (ui)  at (6,12.0)  {\nt{Frontend}{React audit workbench}};
+\node[wide] (api) at (6,10.1)  {\nt{FastAPI}{REST, SSE, auth}};
+\node[wide] (mq)  at (6,8.2)   {\nt{RabbitMQ}{commands and events}};
+\node[wide] (w)   at (6,6.3)   {\nt{adk-worker}{agent workflow}};
+\node[wide] (iw)  at (13.9,6.3){\nt{ingest-worker}{Docling, chunks, graph}};
+\node[box]  (m1)  at (2.3,4.2) {\nt{latex-mcp}{\texttt{:8001}}};
+\node[box, minimum width=3.6cm]  (m3)  at (6.0,4.2) {\nt{academic-search-mcp}{\texttt{:8003}}};
+\node[box]  (m2)  at (9.75,4.2) {\nt{corpus-rag-mcp}{\texttt{:8002}, read-only}};
+\node[box, dashed, draw=trace] (lf) at (13.9,12.0) {\nt{LangFuse Cloud}{traces via OpenTelemetry}};
+
+\begin{scope}
+  \node[draw=datac, dash pattern=on 2pt off 1.5pt, line width=0.4pt, rounded corners=3pt,
+        fit=(m1)(m3)(m2), inner xsep=0.22cm, inner ysep=0.2cm] (mcp) {};
+\end{scope}
+\node[lbl, anchor=north, font=\footnotesize\itshape\color{datac}] at ($(mcp.south)+(-1.4,0)$)
+  {MCP tool servers: internal network, service-token auth};
+
+\db{pg}{7.4}{1.6}{3.4}{1.0}{\nt{PostgreSQL 18}{pgvector + tsvector}}
+\db{neo}{14.95}{1.6}{3.4}{1.0}{\nt{Neo4j 5}{LightRAG + typed graph}}
+
+\foreach \n in {api,w,m1,m2,m3} { \traced{\n} }
+\fill[trace] ($(lf.north east)+(-0.17,-0.17)$) circle (1.9pt);
+
+% ---- messaging (navy) ------------------------------------------------------
+\draw[msg, {Latex[length=2.3mm,width=1.6mm]}-{Latex[length=2.3mm,width=1.6mm]}] (ui) -- (api);
+\draw[msg] ($(api.south)+(-0.4,0)$) -- node[lbl, left]  {audit / ingest commands} ($(mq.north)+(-0.4,0)$);
+\draw[msg] ($(mq.north)+(0.4,0)$)   -- node[lbl, right] {SSE relay}               ($(api.south)+(0.4,0)$);
+\draw[msg] ($(mq.south)+(-0.4,0)$)  -- node[lbl, left]  {audit jobs}              ($(w.north)+(-0.4,0)$);
+\draw[msg] ($(w.north)+(0.4,0)$)    -- node[lbl, right] {progress events}         ($(mq.south)+(0.4,0)$);
+\draw[msg] (mq.east) -- node[lbl, above, pos=0.5] {ingest jobs} (mq.east -| iw.north) -- (iw.north);
+
+% ---- tool calls (navy) -------------------------------------------------------
+\coordinate (bus) at ($(w.south)+(0,-0.42)$);
+\draw[navy, line width=0.75pt] (w.south) -- (bus);
+\draw[navy, line width=0.75pt] (bus -| m1.north) -- (bus -| m2.north);
+\foreach \m in {m1,m3,m2} \draw[msg] (bus -| \m.north) -- (\m.north);
+
+% ---- data access (grey) ------------------------------------------------------
+\draw[datboth] (w.west) -- (0.15,6.3) -- (0.15,1.78) -- (5.7,1.78);
+\draw[datboth] (api.west) -- (-0.4,10.1) -- (-0.4,1.38) -- (5.7,1.38);
+\draw[dat] (8.5,3.675) -- (8.5,2.3);
+\draw[dat] (m2.east) -- (14.0,4.2) -- (14.0,2.42);
+% ingest-worker to PostgreSQL, with a bridge where it crosses corpus-rag-mcp -> Neo4j
+\draw[dat] (12.5,5.775) -- (12.5,4.32) arc[start angle=90, end angle=-90, radius=0.12] -- (12.5,1.6) -- (9.1,1.6);
+\draw[dat] (15.3,5.775) -- (15.3,2.42);
+\draw[dat] (api.east) -- node[lbl, above, pos=0.62] {lineage, graph explorer}
+  (17.05,10.1) -- (17.05,1.6) -- (16.65,1.6);
+
+% ---- legend ------------------------------------------------------------------
+\begin{scope}[shift={(0.2,-0.05)}]
+  \draw[msg] (0,0) -- (0.9,0);
+  \node[lbl, anchor=west, font=\footnotesize] at (1.0,0) {requests, jobs and tool calls};
+  \draw[dat] (5.4,0) -- (6.3,0);
+  \node[lbl, anchor=west, font=\footnotesize] at (6.4,0) {database access};
+  \fill[trace] (9.75,0) circle (1.9pt);
+  \node[lbl, anchor=west, font=\footnotesize] at (9.9,0) {sends OpenTelemetry traces to LangFuse Cloud};
+\end{scope}
+\end{tikzpicture}
+\end{document}

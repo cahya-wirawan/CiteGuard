@@ -109,6 +109,8 @@ flowchart TB
     API & W & M1 & M2 & M3 -. "OpenTelemetry" .-> LF
 ```
 
+A typeset version of this diagram, for papers and slides, is [docs/figures/architecture.pdf](docs/figures/architecture.pdf), drawn with TikZ from [architecture.tex](docs/figures/architecture.tex).
+
 Messaging topology:
 
 | Exchange | Routing key | Purpose |
@@ -282,7 +284,7 @@ citeguard/
 ├── scripts/                  # release and task-map helpers
 ├── tests/                    # repository-wide checks (versions, compose hardening)
 ├── projects/                 # thesis projects mounted read-only (git-ignored)
-└── docs/                     # TDD, implementation plan, evaluation protocol, threat model, demo, ADRs
+└── docs/                     # TDD, implementation plan, evaluation protocol, threat model, demo, ADRs, figures
 ```
 
 ## Development
