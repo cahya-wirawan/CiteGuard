@@ -1,7 +1,7 @@
 % CiteGuard architecture: a typeset version of the Mermaid diagram in README.md
-% ("Architecture"), for papers, the report and slides. It shows the same services
-% and connections; the OpenTelemetry edges are drawn as a marker on each service
-% that sends traces. Change both diagrams together.
+% ("Architecture"), for papers, the report and slides. It shows the same services,
+% data sources and connections; the OpenTelemetry edges are drawn as a marker on
+% each service that sends traces. Change both diagrams together.
 %
 % Build (TeX Live with standalone, pgf/TikZ, lmodern and tex-gyre):
 %   cd docs/figures && pdflatex architecture.tex
@@ -20,11 +20,14 @@
 \definecolor{storefill}{HTML}{E8EDF5}
 \definecolor{storetop}{HTML}{D5DEEC}
 \definecolor{trace}{HTML}{A8432F}
+\definecolor{srcfill}{HTML}{F7F1E6}
 
 \tikzset{
   box/.style={draw=navy, line width=0.6pt, fill=white, rounded corners=1.5pt,
     minimum width=3.3cm, minimum height=1.05cm, align=center, inner sep=3pt},
   wide/.style={box, minimum width=3.2cm},
+  src/.style={box, fill=srcfill},
+  outside/.style={dash pattern=on 3pt off 2pt},
   msg/.style={-{Latex[length=2.3mm,width=1.6mm]}, navy, line width=0.75pt},
   dat/.style={-{Latex[length=2.3mm,width=1.6mm]}, dbc, line width=0.75pt},
   datboth/.style={{Latex[length=2.3mm,width=1.6mm]}-{Latex[length=2.3mm,width=1.6mm]}, dbc, line width=0.75pt},
@@ -33,6 +36,8 @@
 }
 % node text: title, then a smaller italic description
 \newcommand{\nt}[2]{{\small\textbf{#1}}\\[-1pt]{\footnotesize\itshape #2}}
+% the same with a two-line description
+\newcommand{\ntt}[3]{{\small\textbf{#1}}\\[-1pt]{\footnotesize\itshape #2}\\[-2pt]{\footnotesize\itshape #3}}
 % telemetry marker at a node's top right corner
 \newcommand{\traced}[1]{\fill[trace] ($(#1.north east)+(-0.17,-0.17)$) circle (1.9pt);}
 % a database cylinder: name, centre x, centre y, width, height, text
@@ -53,9 +58,9 @@
 % ---- tiers -------------------------------------------------------------
 \def\xl{-2.6}\def\xr{17.5}
 \foreach \top/\bot/\c in {12.95/11.05/bandB, 11.05/9.15/bandA, 9.15/7.25/bandB,
-                          7.25/5.30/bandA, 5.30/2.85/bandB, 2.85/0.45/bandA}
+                          7.25/5.30/bandA, 5.30/1.55/bandB, 1.55/-0.85/bandA}
   \fill[\c] (\xl,\bot) rectangle (\xr,\top);
-\foreach \y/\t in {12.0/Client, 10.1/API, 8.2/Messaging, 6.3/Workers, 4.2/Tools, 1.6/Storage}
+\foreach \y/\t in {12.0/Client, 10.1/API, 8.2/Messaging, 6.3/Workers, 4.2/Tools, 0.3/Storage}
   \node[tier] at (-0.85,\y) {\t};
 
 % ---- services ----------------------------------------------------------
@@ -67,17 +72,19 @@
 \node[box]  (m1)  at (2.3,4.2) {\nt{latex-mcp}{\texttt{:8001}}};
 \node[box, minimum width=3.6cm]  (m3)  at (6.0,4.2) {\nt{academic-search-mcp}{\texttt{:8003}}};
 \node[box]  (m2)  at (9.75,4.2) {\nt{corpus-rag-mcp}{\texttt{:8002}, read-only}};
-\node[box, dashed, draw=trace] (lf) at (13.9,12.0) {\nt{LangFuse Cloud}{traces via OpenTelemetry}};
+\node[src] (th) at (2.3,2.4) {\ntt{Thesis files}{projects and uploads,}{mounted read-only}};
+\node[src, outside] (apis) at (6.0,2.4) {\ntt{Scholarly APIs}{OpenAlex, Semantic Scholar,}{arXiv (external)}};
+\node[box, outside, draw=trace] (lf) at (13.9,12.0) {\nt{LangFuse Cloud}{traces via OpenTelemetry}};
 
 \begin{scope}
   \node[draw=datac, dash pattern=on 2pt off 1.5pt, line width=0.4pt, rounded corners=3pt,
         fit=(m1)(m3)(m2), inner xsep=0.22cm, inner ysep=0.2cm] (mcp) {};
 \end{scope}
-\node[lbl, anchor=north, font=\footnotesize\itshape\color{datac}] at ($(mcp.south)+(-1.4,0)$)
-  {MCP tool servers: internal network, service-token auth};
+\node[lbl, anchor=north west, align=left, font=\footnotesize\itshape\color{datac}] at (8.65,3.42)
+  {MCP tool servers: internal\\ network, service-token auth};
 
-\db{pg}{7.4}{1.6}{3.4}{1.0}{\nt{PostgreSQL 18}{pgvector + tsvector}}
-\db{neo}{14.95}{1.6}{3.4}{1.0}{\nt{Neo4j 5}{LightRAG + typed graph}}
+\db{pg}{7.4}{0.3}{3.4}{1.0}{\nt{PostgreSQL 18}{pgvector + tsvector}}
+\db{neo}{14.95}{0.3}{3.4}{1.0}{\nt{Neo4j 5}{LightRAG + typed graph}}
 
 \foreach \n in {api,w,m1,m2,m3} { \traced{\n} }
 \fill[trace] ($(lf.north east)+(-0.17,-0.17)$) circle (1.9pt);
@@ -96,23 +103,25 @@
 \draw[navy, line width=0.75pt] (bus -| m1.north) -- (bus -| m2.north);
 \foreach \m in {m1,m3,m2} \draw[msg] (bus -| \m.north) -- (\m.north);
 
-% ---- data access (grey) ------------------------------------------------------
-\draw[datboth] (w.west) -- (0.15,6.3) -- (0.15,1.78) -- (5.7,1.78);
-\draw[datboth] (api.west) -- (-0.4,10.1) -- (-0.4,1.38) -- (5.7,1.38);
-\draw[dat] (8.5,3.675) -- (8.5,2.3);
-\draw[dat] (m2.east) -- (14.0,4.2) -- (14.0,2.42);
+% ---- data access (amber) ------------------------------------------------------
+\draw[datboth] (w.west) -- (0.15,6.3) -- (0.15,0.48) -- (5.7,0.48);
+\draw[datboth] (api.west) -- (-0.4,10.1) -- (-0.4,0.08) -- (5.7,0.08);
+\draw[dat] (8.5,3.675) -- (8.5,1.0);
+\draw[dat] (m1.south) -- (th.north);
+\draw[dat] (m3.south) -- (apis.north);
+\draw[dat] (m2.east) -- (14.0,4.2) -- (14.0,1.12);
 % ingest-worker to PostgreSQL, with a bridge where it crosses corpus-rag-mcp -> Neo4j
-\draw[dat] (12.5,5.775) -- (12.5,4.32) arc[start angle=90, end angle=-90, radius=0.12] -- (12.5,1.6) -- (9.1,1.6);
-\draw[dat] (15.3,5.775) -- (15.3,2.42);
+\draw[dat] (12.5,5.775) -- (12.5,4.32) arc[start angle=90, end angle=-90, radius=0.12] -- (12.5,0.3) -- (9.1,0.3);
+\draw[dat] (15.3,5.775) -- (15.3,1.12);
 \draw[dat] (api.east) -- node[lbl, above, pos=0.62] {lineage, graph explorer}
-  (17.05,10.1) -- (17.05,1.6) -- (16.65,1.6);
+  (17.05,10.1) -- (17.05,0.3) -- (16.65,0.3);
 
 % ---- legend ------------------------------------------------------------------
-\begin{scope}[shift={(0.2,-0.05)}]
+\begin{scope}[shift={(0.2,-1.35)}]
   \draw[msg] (0,0) -- (0.9,0);
   \node[lbl, anchor=west, font=\footnotesize] at (1.0,0) {requests, jobs and tool calls};
   \draw[dat] (5.4,0) -- (6.3,0);
-  \node[lbl, anchor=west, font=\footnotesize] at (6.4,0) {database access};
+  \node[lbl, anchor=west, font=\footnotesize] at (6.4,0) {data access};
   \fill[trace] (9.75,0) circle (1.9pt);
   \node[lbl, anchor=west, font=\footnotesize] at (9.9,0) {sends OpenTelemetry traces to LangFuse Cloud};
 \end{scope}

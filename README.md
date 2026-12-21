@@ -86,6 +86,8 @@ flowchart TB
     M1["latex-mcp :8001"]
     M2["corpus-rag-mcp :8002<br/>(read-only)"]
     M3["academic-search-mcp :8003"]
+    TH[/"thesis files<br/>(projects, uploads; read-only)"/]
+    EXT["OpenAlex, Semantic Scholar, arXiv<br/>(external APIs)"]
     PG[("PostgreSQL 18<br/>pgvector + tsvector")]
     NEO[("Neo4j 5<br/>LightRAG + typed graph")]
     LF["LangFuse Cloud"]
@@ -99,6 +101,8 @@ flowchart TB
     W --> M1
     W --> M2
     W --> M3
+    M1 --> TH
+    M3 --> EXT
     M2 --> PG
     M2 --> NEO
     IW --> PG
