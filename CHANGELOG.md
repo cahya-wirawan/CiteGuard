@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Added
 
 - Upload a whole LaTeX project as a `.zip` (W4-01). Under **Audit a chapter**, **Upload or paste a chapter** has a third choice, **Upload a project**, for a thesis split over several files with `\input`, for example Overleaf's **Download → Source**. The new `POST /projects/{id}/files/archive` keeps the project's `.tex`, `.md` and `.bib` files with their folders as one upload version and leaves out figures and other files. A text file it cannot keep (not UTF-8, empty, over 5 MB, an unsafe path) is listed with the reason. The audit form then selects the first chapter inside a folder and the project's `.bib`. Each chapter file is audited on its own, as before, because an audit does not follow `\input`. Archives are limited to 50 MB, 5,000 entries and 500 text files.
@@ -23,8 +25,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 
-- **New accounts in `prod` mode wait for approval** (W4-11). A Google account that logs in for the first time now gets a pending account. It can only see that it waits for approval, until an admin runs `python -m app.auth.admin activate <email>`. Existing accounts stay active (migration `0012`). Set `SIGNUP_MODE=open` to keep the old behaviour, or `allowlist` to admit only the addresses and `@domain`s in `SIGNUP_ALLOWLIST`. Before upgrading a deployment, plan who will be its first admin: README, "Managing accounts".
-- **Accounts have usage limits** (W4-11). After the upgrade every account is on the `standard` plan, so an account that audits more than 500 claims a month, or has more than 10 projects, is refused until an admin moves it to a larger plan, for example `python -m app.auth.admin set-plan <email> unlimited` for benchmark and demo accounts.
+- **Breaking:** **New accounts in `prod` mode wait for approval** (W4-11). A Google account that logs in for the first time now gets a pending account. It can only see that it waits for approval, until an admin runs `python -m app.auth.admin activate <email>`. Existing accounts stay active (migration `0012`). Set `SIGNUP_MODE=open` to keep the old behaviour, or `allowlist` to admit only the addresses and `@domain`s in `SIGNUP_ALLOWLIST`. Before upgrading a deployment, plan who will be its first admin: README, "Managing accounts".
+- **Breaking:** **Accounts have usage limits** (W4-11). After the upgrade every account is on the `standard` plan, so an account that audits more than 500 claims a month, or has more than 10 projects, is refused until an admin moves it to a larger plan, for example `python -m app.auth.admin set-plan <email> unlimited` for benchmark and demo accounts.
 
 ## [0.2.0] - 2026-12-09
 
@@ -184,6 +186,7 @@ Design baseline. No runnable code yet.
 - `README.md` with a project overview based on the design.
 - Semantic versioning policy (`docs/VERSIONING.md`), `VERSION` file, this changelog and the release helper `scripts/bump-version.sh`.
 
-[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/FHTW-AI25/CiteGuard/releases/tag/v0.1.0
