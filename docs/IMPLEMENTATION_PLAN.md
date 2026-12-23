@@ -165,6 +165,7 @@ Goal: results. No new features are started this week.
 | W4-08 | Hardening check against §10.1: non-root containers, read-only mounts, no MCP port published, no development default left in a production configuration. | B | W4-01 | Each item is verified and noted in the threat model. |
 | W4-09 | Documentation: results in the README, updated setup guide, threat model, final report, demo script. | All (D leads) | W4-03 | A new reader can run the stack and reproduce one benchmark number. |
 | W4-10 | Release `v1.0.0`. | A | W4-09 | Tag pushed; changelog section complete. |
+| W4-11 | User management and usage limits (TDD §8, "User Management and Usage Limits"): account status and roles, the sign-up policy, plans, claim and paper quotas checked before work starts, the admin routes and page, and the LiteLLM backstop. Not part of the course requirements; added after the public deployment. | A | W1-09, W2-11 | A user over a limit is refused before any model call, a cache hit is not counted, and the benchmark runners are unaffected. |
 
 ## Critical path
 

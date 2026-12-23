@@ -53,7 +53,7 @@ Out of scope: an operator with shell access to the host, the LiteLLM server and 
 | Anyone registers on a deployment | `AUTH_MODE=dev` is refused with `ENVIRONMENT=production`. `prod` needs Google credentials and a 256-bit JWT secret. | Settings tests; `python -m app.auth.prod_check` (W4-06) |
 | A session is stolen or replayed | `HttpOnly`, `SameSite=lax` cookies, `Secure` over HTTPS. The access token lasts 15 minutes. The refresh token is scoped to its route and rotated on use. A refresh token presented twice revokes every session of its user. | Auth tests; `prod_check` checks the OAuth cookie's flags |
 | The thesis or the papers leak through a third party | Only LiteLLM and LangFuse receive content (below). Stored ADK sessions have the retrieved text redacted. | `test_adk_sessions.py` |
-| A user spends the LiteLLM budget | Audits need a login, and claims already verified are answered from the cache without a model call | Not limited further: see the known gaps |
+| A user spends the LiteLLM budget | Audits need a login, and claims already verified are answered from the cache without a model call | Not limited further: see the known gaps. Sign-up policy and per-user quotas are designed in TDD §8, "User Management and Usage Limits" (W4-11, planned) |
 
 ## What leaves the stack
 
@@ -117,7 +117,7 @@ These gaps are known. None of them breaks an item of §10.1:
 
 ### Other known gaps
 
-- **No rate limit or quota on audits or uploads.** Any logged-in user can start audits and spend the LiteLLM budget. The cache and the LiteLLM server's own budget are the only brakes. In `prod` mode only Google accounts with a verified email can log in, but there is no allow-list: any such account gets a CiteGuard account on first login.
+- **No rate limit or quota on audits or uploads.** Any logged-in user can start audits and spend the LiteLLM budget. The cache and the LiteLLM server's own budget are the only brakes. In `prod` mode only Google accounts with a verified email can log in, but there is no allow-list: any such account gets a CiteGuard account on first login. The design that closes this gap (sign-up policy, account approval, per-user quotas) is TDD §8, "User Management and Usage Limits", task W4-11; it is not implemented yet.
 - **Five hidden-text techniques pass the visibility check** (above).
 - **Traces hold content.** With LangFuse keys set, prompts and responses reach LangFuse Cloud (above).
 - **Sessions are kept indefinitely.** Nothing prunes `adk_sessions` or old audit runs yet (TDD §6.4, "Retention").

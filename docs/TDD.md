@@ -811,6 +811,124 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 
 Authorization is enforced on every FastAPI dependency (`require_project_owner`) so users can only access thesis files, Neo4j workspaces, and audit traces belonging to projects they own. Routes under `/projects/{project_id}` take the project through `OwnedProject` (`app/auth/deps.py`). A project that belongs to someone else answers the same `404` (`code: project_not_found`) as one that does not exist, so project IDs cannot be probed.
 
+### User Management and Usage Limits (planned, W4-11)
+
+**Status: design only; nothing below is implemented yet.** When it is, its routes move into the table of §7.1, its tables into §6.1, its variables into §11.3, `.env.example` and the README, and this heading loses "planned".
+
+**The gap it closes.** In prod mode any Google account with a verified email gets an account on first login, and nothing limits what an account spends. Every audit and every paper ingestion calls the group's LiteLLM server, so anyone who can sign in can spend its budget (`docs/THREAT_MODEL.md`, "A user spends the LiteLLM budget"). This section adds three things: who may use a deployment, how much each user may use it, and who administers both.
+
+**Principles.**
+
+* **Limits count what the user sees, not tokens.** A user is limited in claims audited and papers added per month, numbers they can predict from their chapter. Tokens are recorded for the operators, not enforced, because a claim's tokens vary with retries and evidence length.
+* **Work is refused before it starts, never stopped halfway.** The API refuses a request that is over a limit, and the audit worker reserves a run's claims right after extraction, before any per-claim agent runs. A run is never cut off in the middle of its claims by a limit.
+* **Cached work is free.** A claim answered from the claim cache makes no model call and is not counted, so the cache (§6.4) lowers both the cost and the user's usage.
+* **Enforcement lives outside the pipeline.** The checks are in the API and in the audit worker's admission step. `ClaimPipeline`, `ClaimExtraction` and `ChapterAuditor` without a quota gate behave as today, so the benchmark, ablation and memory runners (§12), which call them in-process, are not affected.
+* **LiteLLM's budgets are a backstop, not the mechanism.** A refusal from LiteLLM arrives mid-run, which the second principle is meant to prevent.
+
+#### Accounts: status, role and sign-up policy
+
+Two columns on `users`, added with a migration that sets every existing user `active` and `user`:
+
+| Column | Values | Meaning |
+| :--- | :--- | :--- |
+| `status` | `pending`, `active`, `suspended` | Only `active` users can use the API beyond their own account. |
+| `role` | `user`, `admin` | `admin` may use the administration routes below. |
+
+**Sign-up policy.** `SIGNUP_MODE` decides what happens when someone logs in (prod) or registers (dev) for the first time:
+
+| `SIGNUP_MODE` | A new account is | Use |
+| :--- | :--- | :--- |
+| `open` | created `active` | Development and the demo account. The default when `AUTH_MODE=dev`. |
+| `allowlist` | created `active` if its email matches `SIGNUP_ALLOWLIST`, else refused and not stored | A course or a group: `SIGNUP_ALLOWLIST` is a comma-separated list of addresses and `@domain` entries, compared lower-cased. |
+| `approval` | created `pending` until an admin activates it | A public deployment. The default when `AUTH_MODE=prod`. |
+
+A refused Google login redirects to `FRONTEND_URL/login?error=signup_closed`; a refused dev registration answers `403 signup_closed`. The policy applies only to new accounts: an existing account is governed by its `status`, so removing an address from the allowlist does not lock out its user (an admin suspends them).
+
+**Enforcement.** `get_current_user` (`app/auth/deps.py`), behind `CurrentUser`, refuses a user who is not `active` with `403`, `code` `account_pending` or `account_suspended`. A new dependency, `SignedInUser`, accepts any status and is used only by `GET /auth/me` (which gains `status` and `role`) and `POST /auth/logout`, so the frontend can show a "waiting for approval" or "account suspended" page instead of an error. `AdminUser` additionally requires `role = admin` and answers `404 not_found` otherwise, so the administration routes cannot be discovered. Suspending a user revokes all their refresh tokens; their access token expires within its 15 minutes. Their queued audits are marked `FAILED` with the error "account suspended"; a running audit finishes.
+
+**The first admin** is made from the command line, not from a variable, so a leaked environment cannot create one: `python -m app.auth.admin promote <email>` (also `demote`, `activate`, `suspend`). It works on an existing account, so the person logs in once first. The API refuses to demote or suspend the last active admin (`409 last_admin`).
+
+#### Plans and limits
+
+A user's limits come from their plan. Plans are rows, so an admin changes limits without a deployment:
+
+| `plans` column | Type | Meaning (`NULL`: no limit) |
+| :--- | :--- | :--- |
+| `name` | text, unique | `standard`, `unlimited`, … |
+| `claims_per_month` | integer | Claims audited with a model call in a calendar month (UTC). |
+| `papers_per_month` | integer | Papers added (uploaded or imported) in a month. |
+| `max_projects` | integer | Projects owned at once. |
+| `max_papers_per_project` | integer | Reference papers per project. |
+| `concurrent_audits` | integer, not null, default 1 | Audits `QUEUED` or `RUNNING` at once. |
+| `lookups_per_day` | integer | Cited-paper lookups (`POST /papers/lookup`) per UTC day; they share OpenAlex's daily search budget among all users (§7.1). |
+
+`users.plan_id` (not null) references `plans`; the migration creates `standard` and `unlimited` and puts every existing user on `standard`. The starting values of `standard` are set from the first months' usage records and written here then. `unlimited` is for the group's own benchmark and demo accounts. Per-user exceptions are made by moving the user to another plan, so there is one place to read a user's limits.
+
+Paper size is already capped by `PAPER_MAX_MB`, and an upload's by the archive limits of `POST /files/archive`, so storage is bounded by the paper and project counts and is not a limit of its own.
+
+#### Counting usage
+
+Two tables, in `public`:
+
+* **`usage_counters`**, the enforced numbers: `(user_id, metric, period)` primary key, `used` integer. `metric` is `claims`, `papers` or `lookups`; `period` is `YYYY-MM` for monthly metrics and `YYYY-MM-DD` for daily ones, in UTC. A new period is a new row, so nothing has to be reset by a scheduled job. Every check-and-increment runs in one transaction that locks the row (`INSERT … ON CONFLICT DO NOTHING`, then `SELECT … FOR UPDATE`), so two requests cannot both take the last unit.
+* **`usage_events`**, the record for operators, never read for enforcement: user, project, the audit run or paper, `kind` (`extraction`, `claim`, `ingest_embedding`, `graph_extraction`), model tier, prompt and completion tokens, time. The audit worker already sums tokens per workflow step (`app/audit/steps.py`); ingestion's calls go through `app/llm.py` and `app/embeddings.py`, which do not read the responses' `usage` yet and will have to. Tokens are attributed to the project's owner.
+
+The admin view shows both; LangFuse is not used for this, because its export is filtered to save quota (§10.2) and would undercount, and because it would put user identities into an external service.
+
+#### Where each limit is checked
+
+| Limit | Checked by | When it is over |
+| :--- | :--- | :--- |
+| `concurrent_audits` | `POST /projects/{id}/audits`, counting the user's runs `QUEUED` or `RUNNING` across projects | `409 audit_in_progress` |
+| `claims_per_month`, before a run | `POST /projects/{id}/audits`: some claims must be left this month | `429 quota_exceeded` |
+| `claims_per_month`, the run itself | The audit worker, after `claim_extractor` and before the first claim: it reserves the run's claim count | The run is `FAILED` with `stage: "quota"` and an error naming the claims needed and left; no per-claim agent runs |
+| `papers_per_month`, `max_papers_per_project` | `POST /papers` and `POST /papers/import` (the whole import counts, or none of it) | `429 quota_exceeded` or `409 project_paper_limit` |
+| `max_projects` | `POST /projects` | `409 project_limit` |
+| `lookups_per_day` | `POST /papers/lookup` | `429 quota_exceeded` |
+
+**The claim reservation.** The API cannot count a chapter's claims, because `latex-mcp` is the one LaTeX parser (§4.1), so the count is known only after extraction, one `MODEL_FAST` call that is not counted against the user. `ChapterAuditor` takes an optional `QuotaGate`: the audit worker passes one, and the benchmark runners and `python -m app.audit` pass none. After `_tasks` the gate reserves the claim count. A run that does not fit is failed whole rather than audited in part, because a partial report would look like a complete one. As each claim finishes, a cache hit returns its unit, so the counter ends at the number of claims that called a model. A run that fails returns the units of the claims it did not finish. Suppressed claims (§6.4) are counted: their workflow ran. The reservation is for the period in which the run started.
+
+`429 quota_exceeded` carries `metric`, `limit`, `used` and `resets_at` in the problem document, and a `Retry-After` header; the frontend's API client does not retry it.
+
+#### Routes
+
+| Method & path | Purpose | Auth |
+| :--- | :--- | :--- |
+| `GET /api/v1/usage` | The caller's plan, each limit with its use in the current period and `resets_at`. | Authenticated |
+| `GET /api/v1/admin/users?status=` | Users with status, role, plan, last login and this period's usage, newest first, paginated. | Admin |
+| `PATCH /api/v1/admin/users/{id}` | `{status?, role?, plan_id?}`. | Admin |
+| `GET /api/v1/admin/plans`, `POST`, `PATCH /{id}` | Read, create and change plans. A plan that users are on cannot be deleted. | Admin |
+| `GET /api/v1/admin/usage?period=` | Per-user counters and summed tokens by kind and tier for one period. | Admin |
+
+Admins see accounts and usage, never another user's projects, files, papers or reports: `OwnedProject` stays the only way into a project, for admins as well.
+
+#### Frontend
+
+* A usage panel on the projects page: claims and papers left this month, with the reset date.
+* "Waiting for approval" and "Account suspended" pages for `account_pending` and `account_suspended`.
+* `quota_exceeded`, `audit_in_progress` and the run's `stage: "quota"` error shown with what ran out and when it resets, in the style of the worker notice (`src/components/WorkerNotice.tsx`).
+* An administration page at `/admin`, linked only for admins: users (activate, suspend, change plan) and plans. It is added to `src/a11y.test.tsx` like every page.
+
+#### LiteLLM backstop
+
+Every model call carries the CiteGuard user's ID (the UUID, never the email) in LiteLLM's `user` field, so the group's LiteLLM server can attribute spend and enforce its own per-user budgets. How ADK's `LiteLlm` wrapper passes the field is to be checked against the pinned versions in W4-11. LiteLLM refuses a request over budget before calling the provider, by default with `422` and error type `budget_exceeded`. `app/llm.py` already treats `422` as final (only `408`, `429` and `5xx` are retried); if the server is configured to answer `429`, the client must recognise `budget_exceeded` and not retry it. Since nothing is retried within an audit run (`app/audit/chapter.py`), such a refusal fails the run like any other model error.
+
+#### Configuration
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `SIGNUP_MODE` | `open` with `AUTH_MODE=dev`, `approval` with `AUTH_MODE=prod` | The sign-up policy above. |
+| `SIGNUP_ALLOWLIST` | empty | Addresses and `@domain` entries for `allowlist`. `SIGNUP_MODE=allowlist` with an empty list is refused at start-up. |
+
+`ENVIRONMENT=production` with `SIGNUP_MODE=open` starts, but logs a warning at start-up, since an open deployment is sometimes intended (a demo for one evening).
+
+#### Tests
+
+* Database tests on real PostgreSQL for the counters: two concurrent reservations for the last unit, one succeeds; a new month starts at zero; a cache hit and a failed run return their units.
+* Auth tests for each sign-up mode in both auth modes, for `pending` and `suspended` users on `CurrentUser` routes and on `/auth/me`, and for the last-admin rule.
+* An audit worker test with a scripted extractor: a run over the quota fails at `stage: "quota"` before any claim runs; a run under it completes and counts only the cache misses.
+* A test that the benchmark runner's `ChapterAuditor` has no quota gate.
+
 ---
 
 ## 9. Frontend Architecture & UI/UX Design
