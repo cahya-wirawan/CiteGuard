@@ -75,6 +75,14 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
             >
               Benchmarks
             </Link>
+            {user?.role === "admin" && (
+              <Link
+                to="/admin"
+                className="rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Administration
+              </Link>
+            )}
             {user && (
               <span className="hidden text-muted-foreground sm:inline">
                 {user.display_name ?? user.email}

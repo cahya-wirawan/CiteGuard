@@ -1,6 +1,16 @@
 import { vi } from "vitest";
 
-import type { AuthConfig, Paper, PaperImport, Project, Usage, User, Workers } from "@/lib/api";
+import type {
+  AdminAccount,
+  AuthConfig,
+  Paper,
+  PaperImport,
+  Plan,
+  Project,
+  Usage,
+  User,
+  Workers,
+} from "@/lib/api";
 
 /** A fake of the backend's /api/v1 routes, installed as `fetch`. It answers with
  * the same status codes and problem documents as the real API (TDD §7.1, §8). */
@@ -26,6 +36,69 @@ export const STANDARD_USAGE: Usage = {
   concurrent_audits: { limit: 1, used: 0 },
   max_papers_per_project: 300,
 };
+
+/** The plans the migration creates, as GET /admin/plans lists them. */
+export const PLANS: Plan[] = [
+  {
+    id: "0190a3c4-0000-7000-a000-000000000001",
+    name: "standard",
+    claims_per_month: 500,
+    papers_per_month: 200,
+    max_projects: 10,
+    max_papers_per_project: 300,
+    lookups_per_day: 1000,
+    concurrent_audits: 1,
+    users: 2,
+  },
+  {
+    id: "0190a3c4-0000-7000-a000-000000000002",
+    name: "unlimited",
+    claims_per_month: null,
+    papers_per_month: null,
+    max_projects: null,
+    max_papers_per_project: null,
+    lookups_per_day: null,
+    concurrent_audits: 3,
+    users: 1,
+  },
+];
+
+/** GET /admin/users: the demo admin, an active user and one waiting for approval. */
+export const ACCOUNTS: AdminAccount[] = [
+  {
+    id: "0190a3c4-0000-7000-8000-000000000003",
+    email: "newcomer@uni.example",
+    display_name: null,
+    auth_provider: "google",
+    status: "pending",
+    role: "user",
+    plan: "standard",
+    created_at: "2026-12-20T09:00:00Z",
+    usage: { claims: 0, papers: 0, lookups: 0 },
+  },
+  {
+    id: "0190a3c4-0000-7000-8000-000000000002",
+    email: "grace@uni.example",
+    display_name: "Grace",
+    auth_provider: "google",
+    status: "active",
+    role: "user",
+    plan: "standard",
+    created_at: "2026-12-10T09:00:00Z",
+    usage: { claims: 120, papers: 14, lookups: 3 },
+  },
+  {
+    id: DEMO.id,
+    email: DEMO.email,
+    display_name: DEMO.display_name,
+    auth_provider: "dev_local",
+    status: "active",
+    role: "admin",
+    plan: "unlimited",
+    created_at: "2026-12-01T09:00:00Z",
+    usage: { claims: 0, papers: 0, lookups: 0 },
+  },
+];
 
 type Handler = (body: unknown) => Response | Promise<Response>;
 
@@ -60,6 +133,9 @@ export interface FakeApi {
   workers: Workers;
   /** GET /usage. */
   usage: Usage;
+  /** The administration routes' accounts and plans; only an admin `user` reaches them. */
+  accounts: AdminAccount[];
+  plans: Plan[];
   /** Moves a paper on, as the ingest worker would. */
   ingest: (citeKey: string, change: Partial<Paper>) => void;
   /** Overrides one route, as "METHOD /path". */
@@ -78,6 +154,8 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     papers: {},
     workers: { ingest: { running: true }, audit: { running: true } },
     usage: STANDARD_USAGE,
+    accounts: ACCOUNTS.map((account) => ({ ...account, usage: { ...account.usage } })),
+    plans: PLANS.map((plan) => ({ ...plan })),
     ingest: (citeKey, change) => {
       for (const papers of Object.values(api.papers)) {
         const index = papers.findIndex((paper) => paper.cite_key === citeKey);
@@ -168,6 +246,67 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     return handler();
   };
 
+  /** The administration routes (TDD §8): 404 for anyone who is not an admin. */
+  const adminRoute = (method: string, url: URL, body: unknown): Handler | undefined => {
+    const path = url.pathname;
+    const userMatch = path.match(/^\/api\/v1\/admin\/users\/([^/]+)$/);
+    const planMatch = path.match(/^\/api\/v1\/admin\/plans\/([^/]+)$/);
+    const known =
+      (path === "/api/v1/admin/users" && method === "GET") ||
+      (path === "/api/v1/admin/plans" && (method === "GET" || method === "POST")) ||
+      ((userMatch || planMatch) && method === "PATCH");
+    if (!known) return undefined;
+    return () =>
+      authenticated(() => {
+        if (api.user.role !== "admin") return problem(404, "not_found", "Not Found");
+        if (path === "/api/v1/admin/users") {
+          const status = url.searchParams.get("status");
+          const limit = Number(url.searchParams.get("limit") ?? 100);
+          const offset = Number(url.searchParams.get("offset") ?? 0);
+          const matching = api.accounts.filter((account) => !status || account.status === status);
+          return json(200, { items: matching.slice(offset, offset + limit), total: matching.length });
+        }
+        if (userMatch) {
+          const account = api.accounts.find((candidate) => candidate.id === userMatch[1]);
+          if (!account) return problem(404, "user_not_found", "No such user.");
+          const change = body as Partial<AdminAccount>;
+          if (account.id === api.user.id && (change.status || change.role)) {
+            return problem(409, "own_account", "You cannot change your own status or role; ask another admin.");
+          }
+          if (change.plan && !api.plans.some((plan) => plan.name === change.plan)) {
+            return problem(422, "unknown_plan", `No plan is called '${change.plan}'.`);
+          }
+          Object.assign(account, change);
+          for (const plan of api.plans) {
+            plan.users = api.accounts.filter((candidate) => candidate.plan === plan.name).length;
+          }
+          return json(200, account);
+        }
+        if (path === "/api/v1/admin/plans" && method === "GET") return json(200, { items: api.plans });
+        const sent = body as Partial<Plan>;
+        if (sent.name && api.plans.some((plan) => plan.name === sent.name && plan.id !== planMatch?.[1])) {
+          return problem(409, "plan_exists", `A plan called '${sent.name}' exists already.`);
+        }
+        if (planMatch) {
+          const plan = api.plans.find((candidate) => candidate.id === planMatch[1]);
+          if (!plan) return problem(404, "plan_not_found", "No such plan.");
+          for (const account of api.accounts) {
+            if (sent.name && account.plan === plan.name) account.plan = sent.name;
+          }
+          Object.assign(plan, sent);
+          return json(200, plan);
+        }
+        const created: Plan = {
+          id: `0190a3c4-0000-7000-a000-${String(api.plans.length + 1).padStart(12, "0")}`,
+          users: 0,
+          ...(sent as Omit<Plan, "id" | "users">),
+        };
+        api.plans.push(created);
+        api.plans.sort((a, b) => (a.name < b.name ? -1 : 1));
+        return json(201, created);
+      });
+  };
+
   const routes: Record<string, Handler> = {
     "GET /api/v1/auth/config": () => json(200, api.config),
     "GET /api/v1/auth/me": () => authenticated(() => json(200, api.user)),
@@ -229,6 +368,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     const handler =
       overrides.get(route) ??
       routes[route] ??
+      adminRoute(method, url, body) ??
       (papersMatch && (method === "GET" || method === "POST")
         ? papersRoute(papersMatch[1] ?? "", method)
         : undefined) ??

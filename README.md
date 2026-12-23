@@ -253,7 +253,7 @@ docker compose exec backend-api python -m app.auth.admin demote ada@example.org
 - `suspend` ends the account's sessions and fails its audits that have not started; a running audit finishes.
 - `promote` makes an active account an admin; `demote` undoes it. The last active admin can be neither demoted nor suspended.
 
-Make the first admin this way after signing in once: under `approval`, `activate` your own account and then `promote` it. Admins have no extra pages yet; the role decides who may use the administration routes planned in TDD §8.
+Make the first admin this way after signing in once: under `approval`, `activate` your own account and then `promote` it. After that, admins can do the same from the **Administration** page (`/admin`, linked in the header only for admins): approve, suspend and reactivate accounts, make or remove admins, move an account to another plan and change the plans, with each account's usage this month. An admin cannot change their own status or role there; another admin or the command does that.
 
 ### Usage limits
 
