@@ -51,6 +51,7 @@ from app.api.deps import PublisherDep, SessionDep, SettingsDep
 from app.api.errors import ApiError
 from app.api.files import chapter_exists
 from app.api.paths import BIB_SUFFIXES, CHAPTER_SUFFIXES, MAX_PATH_LENGTH, project_relative
+from app.api.usage import quota_error
 from app.audit.stream import TERMINAL_STATUSES, relay
 from app.auth.deps import CurrentUser, OwnedProject
 from app.db.base import generate_uuidv7
@@ -65,6 +66,7 @@ from app.db.repositories import (
 from app.messaging.broker import Broker, BrokerUnavailable
 from app.messaging.progress import ProgressInbox, subscribe_progress
 from app.tracing import Tracing, current_trace_id, trace_attributes
+from app.usage import counters
 
 router = APIRouter(tags=["audits"])
 logger = logging.getLogger(__name__)
@@ -165,11 +167,38 @@ async def list_audits(project: OwnedProject, db: SessionDep) -> AuditRunList:
     return AuditRunList(items=[run_list_item(run) for run in runs])
 
 
+async def check_audit_limits(db: SessionDep, user: CurrentUser) -> None:
+    """Before an audit is queued (TDD §8, "Where each limit is checked"): fewer
+    than `concurrent_audits` of the user's runs in progress, and some claims left
+    this month. The claims a run needs are known only after extraction, so the
+    worker reserves them (`app.usage.gate`). The user's row stays locked until the
+    commit, so two requests cannot both pass the concurrency check."""
+    await counters.lock_user(db, user.id)
+    plan = await counters.plan_of(db, user)
+    if await counters.active_audits(db, user.id) >= plan.concurrent_audits:
+        noun = "audit" if plan.concurrent_audits == 1 else "audits"
+        raise ApiError(
+            409,
+            "audit_in_progress",
+            f"Your plan runs {plan.concurrent_audits} {noun} at a time; "
+            "wait for the one in progress to finish.",
+        )
+    limit = plan.claims_per_month
+    if limit is not None:
+        used = await counters.used(db, user.id, "claims")
+        if used >= limit:
+            raise quota_error(
+                counters.QuotaExceeded("claims", limit, used, 1, counters.resets_at("claims"))
+            )
+
+
 @router.post(
     "/projects/{project_id}/audits",
     status_code=202,
     responses={
         202: {"description": "The run is queued; `Location` is its report"},
+        409: {"description": "`audit_in_progress`: the plan's concurrent audits are running"},
+        429: {"description": "`quota_exceeded`: no claims left this month"},
         503: {"description": "RabbitMQ is unavailable; no run was created"},
     },
 )
@@ -187,6 +216,7 @@ async def create_audit(
     # here rather than failing the run in the worker.
     if await chapter_exists(settings, str(project.id), body.file_path) is False:
         raise ApiError(422, "chapter_not_found", f"No such file in the project: {body.file_path}")
+    await check_audit_limits(db, user)
     run = AuditRun(
         id=generate_uuidv7(),
         project_id=project.id,

@@ -28,11 +28,13 @@ from app.db.models import (
     MemoryType,
     Paper,
     PaperChunk,
+    Plan,
     Project,
     RefreshToken,
     ReviewState,
     RevisionPatch,
     ThesisFile,
+    UsageCounter,
     User,
     VerifiedClaimCache,
 )
@@ -598,3 +600,20 @@ async def _updated(session: AsyncSession, statement: Any) -> bool:
     # synchronize_session="fetch" keeps objects already loaded in the session in step.
     result = await session.execute(statement, execution_options={"synchronize_session": "fetch"})
     return bool(getattr(result, "rowcount", 0))
+
+
+class PlanRepository(Repository[Plan]):
+    model = Plan
+
+    async def get_by_name(self, name: str) -> Plan | None:
+        return await self.session.scalar(select(Plan).where(Plan.name == name))
+
+    async def list_all(self) -> list[Plan]:
+        return list(await self.session.scalars(select(Plan).order_by(Plan.name)))
+
+
+class UsageCounterRepository(Repository[UsageCounter]):
+    """Rows of `usage_counters`. Counting goes through `app.usage.counters`,
+    which locks the row; this is for reading and for tests."""
+
+    model = UsageCounter

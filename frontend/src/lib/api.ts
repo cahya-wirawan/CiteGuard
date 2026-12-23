@@ -79,6 +79,31 @@ export type IngestStatus = "PENDING" | "INDEXED" | "FAILED";
 export type GraphStatus = "PENDING" | "READY" | "FAILED";
 
 /** A reference paper as GET /projects/{id}/papers lists it. */
+/** A limit counted per period (UTC month, or UTC day for lookups); `limit` null: none. */
+export interface CountedUsage {
+  limit: number | null;
+  used: number;
+  period: string;
+  resets_at: string;
+}
+
+/** A limit on what exists at once. */
+export interface CurrentUsage {
+  limit: number | null;
+  used: number;
+}
+
+/** GET /usage: the caller's plan and what is left of it (TDD §8, W4-11). */
+export interface Usage {
+  plan: string;
+  claims: CountedUsage;
+  papers: CountedUsage;
+  lookups: CountedUsage;
+  projects: CurrentUsage;
+  concurrent_audits: CurrentUsage;
+  max_papers_per_project: number | null;
+}
+
 /** GET /workers: whether a worker consumes each command queue. */
 export interface Workers {
   ingest: { running: boolean };
@@ -419,6 +444,8 @@ export const api = {
 
   /** Whether the ingest and audit workers are running (503 broker_unavailable without RabbitMQ). */
   workers: () => request<Workers>("/workers"),
+  /** The caller's plan, each limit and its use in the current period. */
+  usage: () => request<Usage>("/usage"),
 
   listAudits: async (projectId: string): Promise<AuditRunListItem[]> =>
     (await request<{ items: AuditRunListItem[] }>(`/projects/${encodeURIComponent(projectId)}/audits`))

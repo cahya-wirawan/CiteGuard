@@ -65,6 +65,8 @@ function discoverError(error: unknown): string {
   return describeError(error);
 }
 
+const LIMITED = "Not looked up: the daily lookup limit is reached.";
+
 function lookupError(error: unknown): string {
   if (error instanceof ApiError && error.code === "discovery_unavailable") {
     return "Looking papers up is not available on this server.";
@@ -207,6 +209,8 @@ export function CitedPapers({
   const [lookups, setLookups] = useState<Record<string, Lookup>>({});
   const [ticks, setTicks] = useState<Record<string, boolean>>({});
   const [added, setAdded] = useState<Set<string>>(new Set());
+  // The daily lookup limit's message, once the API refused a lookup for it.
+  const [lookupLimit, setLookupLimit] = useState<string | null>(null);
   const run = useRef(0);
   useEffect(() => () => void (run.current += 1), []);
 
@@ -220,9 +224,11 @@ export function CitedPapers({
         found.map((entry) => [entry.cite_key, lookupable(entry) ? { state: "waiting" } : { state: "skipped" }]),
       ),
     );
+    setLookupLimit(null);
     let next = 0;
+    let limited = false;
     const worker = async () => {
-      while (run.current === current && next < queue.length) {
+      while (run.current === current && !limited && next < queue.length) {
         const entry = queue[next++]!;
         let value: Lookup;
         try {
@@ -233,7 +239,18 @@ export function CitedPapers({
           });
           value = { state: "done", result };
         } catch (error) {
-          value = { state: "failed", message: lookupError(error) };
+          if (error instanceof ApiError && error.code === "quota_exceeded") {
+            // Every further lookup today would be refused too: stop, and say so once.
+            value = { state: "failed", message: LIMITED };
+            if (!limited && run.current === current) {
+              setLookupLimit(describeError(error));
+              const rest = queue.slice(next).map((e) => [e.cite_key, value] as const);
+              setLookups((previous) => ({ ...previous, ...Object.fromEntries(rest) }));
+            }
+            limited = true;
+          } else {
+            value = { state: "failed", message: lookupError(error) };
+          }
         }
         if (run.current === current) setLookups((previous) => ({ ...previous, [entry.cite_key]: value }));
       }
@@ -366,6 +383,7 @@ export function CitedPapers({
         </Button>
       </form>
       {discover.isError && <FormError message={discoverError(discover.error)} />}
+      {lookupLimit && <FormError message={lookupLimit} />}
 
       {entries && entries.length === 0 && (
         <p className="text-sm text-muted-foreground">The chapter cites no papers.</p>

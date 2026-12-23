@@ -22,10 +22,12 @@ from app.db.models import (
     ExtractionCache,
     Paper,
     PaperChunk,
+    Plan,
     Project,
     RefreshToken,
     RevisionPatch,
     ThesisFile,
+    UsageCounter,
     User,
     VerifiedClaimCache,
 )
@@ -37,11 +39,13 @@ from app.db.repositories import (
     ExtractionCacheRepository,
     PaperChunkRepository,
     PaperRepository,
+    PlanRepository,
     ProjectRepository,
     RefreshTokenRepository,
     Repository,
     RevisionPatchRepository,
     ThesisFileRepository,
+    UsageCounterRepository,
     UserRepository,
     VerifiedClaimCacheRepository,
 )
@@ -118,7 +122,26 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             # A real user has either a Google subject or a password hash; the
             # schema allows both, and the round trip needs every column filled.
             password_hash="$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA",
+            status="pending",
+            role="admin",
+            plan="unlimited",
         ),
+    ),
+    "plans": (
+        PlanRepository,
+        lambda g: Plan(
+            name="group",
+            claims_per_month=50,
+            papers_per_month=20,
+            max_projects=2,
+            max_papers_per_project=40,
+            lookups_per_day=100,
+            concurrent_audits=2,
+        ),
+    ),
+    "usage_counters": (
+        UsageCounterRepository,
+        lambda g: UsageCounter(user_id=g.user.id, metric="lookups", period="2026-12-23", used=7),
     ),
     "projects": (
         ProjectRepository,

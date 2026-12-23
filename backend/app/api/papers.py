@@ -34,12 +34,14 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import PublisherDep, SessionDep, SettingsDep
 from app.api.errors import ApiError
-from app.auth.deps import OwnedProject
+from app.api.usage import quota_error
+from app.auth.deps import CurrentUser, OwnedProject
 from app.db.base import generate_uuidv7
-from app.db.models import GraphStatus, IngestStatus, Paper
+from app.db.models import GraphStatus, IngestStatus, Paper, User
 from app.db.repositories import PaperRepository
 from app.messaging.broker import BrokerUnavailable
 from app.papers.storage import NotAPdf, PaperStorage, PdfTooLarge, StagedPdf, relative_path
+from app.usage import counters
 
 router = APIRouter(prefix="/projects", tags=["papers"])
 
@@ -117,14 +119,16 @@ async def list_papers(project: OwnedProject, db: SessionDep) -> PaperList:
     "/{project_id}/papers",
     status_code=201,
     responses={
-        409: {"description": "The project already has a paper with this cite key"},
+        409: {"description": "The cite key is taken, or the project is full"},
         413: {"description": "The PDF is larger than PAPER_MAX_MB"},
+        429: {"description": "`quota_exceeded`: no papers left this month"},
         415: {"description": "The file is not sent as application/pdf"},
         503: {"description": "RabbitMQ is unavailable; nothing was stored"},
     },
 )
 async def upload_paper(
     project: OwnedProject,
+    user: CurrentUser,
     db: SessionDep,
     settings: SettingsDep,
     publisher: PublisherDep,
@@ -147,6 +151,7 @@ async def upload_paper(
         ) from None
     stored: Path | None = None
     try:
+        await count_papers(db, user, project.id, 1)
         paper = await _create_row(db, project.id, cite_key, staged, title, year, doi)
         stored = await asyncio.to_thread(storage.publish, staged, project.id, paper.id)
         command = IngestPaperRequested(
@@ -169,6 +174,20 @@ async def upload_paper(
         await asyncio.to_thread(storage.discard, staged.path, *([stored] if stored else []))
         raise
     return PaperOut.of(paper)
+
+
+async def count_papers(db: SessionDep, user: User, project_id: uuid.UUID, new: int) -> None:
+    """The plan's paper limits (TDD §8, "Where each limit is checked"): `new`
+    papers must fit in the project and in this month's papers. Counted in the
+    request's transaction, so a request that fails later counts nothing."""
+    plan = await counters.plan_of(db, user)
+    try:
+        await counters.check_paper_room(db, project_id, plan, new)
+        await counters.take(db, user.id, "papers", new, plan.papers_per_month)
+    except counters.ProjectFull as error:
+        raise ApiError(409, "project_paper_limit", str(error)) from None
+    except counters.QuotaExceeded as error:
+        raise quota_error(error) from None
 
 
 async def _create_row(
@@ -236,13 +255,18 @@ class PaperImportRequest(BaseModel):
     "/{project_id}/papers/import",
     status_code=201,
     responses={
-        409: {"description": "The project already has a paper with one of the cite keys"},
+        409: {"description": "A cite key is taken, or the papers do not fit in the project"},
+        429: {"description": "`quota_exceeded`: not enough papers left this month"},
         422: {"description": "A cite key appears twice, or an address is not https"},
         503: {"description": "RabbitMQ is unavailable; nothing was stored"},
     },
 )
 async def import_papers(
-    project: OwnedProject, db: SessionDep, publisher: PublisherDep, body: PaperImportRequest
+    project: OwnedProject,
+    user: CurrentUser,
+    db: SessionDep,
+    publisher: PublisherDep,
+    body: PaperImportRequest,
 ) -> PaperList:
     """Adds papers whose PDF the ingest worker downloads from `pdf_url`, the
     address the author approved after looking each one up (`/papers/lookup`)."""
@@ -256,6 +280,8 @@ async def import_papers(
             raise ApiError(
                 409, "duplicate_cite_key", f"The project already has a paper with cite key {key!r}."
             )
+    # The whole import counts, or none of it.
+    await count_papers(db, user, project.id, len(body.papers))
     rows = [
         Paper(
             id=generate_uuidv7(),

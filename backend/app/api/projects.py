@@ -15,10 +15,12 @@ from fastapi import APIRouter, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.api.deps import SessionDep
+from app.api.errors import ApiError
 from app.auth.deps import CurrentUser, OwnedProject
 from app.db.base import generate_uuidv7
 from app.db.models import Project
 from app.db.repositories import ProjectRepository
+from app.usage import counters
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -62,6 +64,13 @@ def workspace_name(project_id: uuid.UUID) -> str:
 async def create_project(
     body: ProjectCreate, user: CurrentUser, db: SessionDep, request: Request, response: Response
 ) -> ProjectOut:
+    # The user's row stays locked until the commit, so two requests cannot both
+    # take the last project (TDD §8, "Where each limit is checked").
+    await counters.lock_user(db, user.id)
+    limit = (await counters.plan_of(db, user)).max_projects
+    if limit is not None and await counters.owned_projects(db, user.id) >= limit:
+        noun = "project" if limit == 1 else "projects"
+        raise ApiError(409, "project_limit", f"Your plan allows {limit} {noun} at once.")
     project_id = generate_uuidv7()
     project = await ProjectRepository(db).add(
         Project(

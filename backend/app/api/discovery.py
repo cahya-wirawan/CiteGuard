@@ -22,7 +22,8 @@ from sqlalchemy import select
 from app.api.deps import SessionDep, SettingsDep
 from app.api.errors import ApiError
 from app.api.paths import BIB_SUFFIXES, MAX_PATH_LENGTH, project_relative
-from app.auth.deps import OwnedProject
+from app.api.usage import quota_error
+from app.auth.deps import CurrentUser, OwnedProject
 from app.db.models import Paper
 from app.papers.discovery import (
     CitedEntry,
@@ -33,6 +34,7 @@ from app.papers.discovery import (
     cited_entries,
     look_up,
 )
+from app.usage import counters
 
 router = APIRouter(prefix="/projects", tags=["papers"])
 
@@ -153,17 +155,29 @@ class LookupBody(BaseModel):
 @router.post(
     "/{project_id}/papers/lookup",
     responses={
+        429: {"description": "`quota_exceeded`: no lookups left today"},
         502: {"description": "The scholarly APIs failed"},
         503: {"description": "academic-search-mcp is not configured or not reachable"},
     },
 )
 async def look_up_paper(
-    project: OwnedProject, servers: ServersDep, body: LookupBody
+    project: OwnedProject,
+    user: CurrentUser,
+    db: SessionDep,
+    servers: ServersDep,
+    body: LookupBody,
 ) -> LookupResult:
     """One paper, by arXiv ID, else DOI, else an identical title (OpenAlex search,
-    which uses the daily search budget). `found: false` when nothing matches."""
+    which uses the daily search budget). `found: false` when nothing matches.
+    Every call counts against the plan's `lookups_per_day`."""
     if servers.academic is None:
         raise _unavailable("Looking papers up")
+    try:
+        limit = (await counters.plan_of(db, user)).lookups_per_day
+        await counters.take(db, user.id, "lookups", 1, limit)
+    except counters.QuotaExceeded as error:
+        raise quota_error(error) from None
+    await db.commit()
     try:
         return await look_up(
             servers.academic, LookupRequest(doi=body.doi, arxiv_id=body.arxiv_id, title=body.title)

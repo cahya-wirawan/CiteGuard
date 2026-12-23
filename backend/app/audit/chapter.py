@@ -21,6 +21,13 @@ a grounded `SUPPORTED`) is stored with its verdict unchanged and
 `DISMISSED`, and `VERDICT_READY` says `suppressed` instead of a `PATCH_READY`
 following. The profile's `author_memory` switch turns this off (`no-cache`).
 
+Usage limits (W4-11, TDD §8, "The claim reservation"): with a `QuotaGate` (the
+audit worker passes one), the run's claims are reserved against the user's
+monthly limit right after extraction, before any claim runs. A run that does not
+fit fails whole at `stage: "quota"`. A cache hit gives its unit back as it
+finishes, and a failed run gives back the claims it did not finish. Without a
+gate (the benchmark runners, `python -m app.audit`) nothing is counted.
+
 Any exception from step 2 on fails the run: the claims still running are
 cancelled, the run is marked `FAILED` with the error in `metrics_summary`,
 and `RUN_FAILED` is emitted. The claims finished before the failure stay
@@ -71,6 +78,7 @@ from app.db.repositories import AuditRunRepository
 from app.memory.service import CiteGuardMemoryService, Suppression, is_finding
 from app.pipeline.state import ClaimResult, ClaimTask
 from app.tracing import audit_span, claim_span, current_trace_id
+from app.usage.counters import QuotaExceeded
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +100,16 @@ class SuppressionMemory(Protocol):
     async def suppressions(
         self, project_id: uuid.UUID, user_id: uuid.UUID, claim_fingerprints: list[str]
     ) -> dict[str, Suppression]: ...
+
+
+class Reservation(Protocol):
+    async def give_back(self, claims: int) -> None: ...
+
+
+class QuotaGate(Protocol):
+    async def reserve(self, user_id: uuid.UUID, claims: int) -> Reservation:
+        """Count `claims` for `user_id`; raises QuotaExceeded when they do not fit."""
+        ...
 
 
 # The per-claim workflow for a profile; raises ValueError for one it cannot run.
@@ -120,7 +138,9 @@ class _Tally:
 def safe_error(error: BaseException) -> str:
     """What the run reports: the message of the errors this code raises with a
     message meant for the author, and only the type of any other one."""
-    if isinstance(error, ExtractionError | ClaimRunError | ValueError):
+    if isinstance(error, QuotaExceeded):
+        text = str(error)
+    elif isinstance(error, ExtractionError | ClaimRunError | ValueError):
         text = f"{type(error).__name__}: {error}"
     else:
         text = f"{type(error).__name__} (details in the worker log)"
@@ -171,9 +191,12 @@ class ChapterAuditor:
         row_wait_seconds: float = ROW_WAIT_SECONDS,
         memory: SuppressionMemory | None = None,
         trace_tags: Sequence[str] = (),
+        quota: QuotaGate | None = None,
     ) -> None:
         """`trace_tags` are added to every run's trace besides `profile:<name>`;
-        the ablation runner tags the traces of one benchmark run with them."""
+        the ablation runner tags the traces of one benchmark run with them.
+        `quota` counts each run's claims against its user's limit; None counts
+        nothing (benchmarks)."""
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         self.sessions = sessions
@@ -184,6 +207,7 @@ class ChapterAuditor:
         self.row_wait_seconds = row_wait_seconds
         self.memory: SuppressionMemory = memory or CiteGuardMemoryService(sessions)
         self.trace_tags = tuple(trace_tags)
+        self.quota = quota
 
     async def audit(
         self, request: AuditChapterRequested, trace_parent: Context | None = None
@@ -228,6 +252,7 @@ class ChapterAuditor:
         tally = _Tally()
         stage = "setup"
         started_at = time.monotonic()
+        reservation: Reservation | None = None
         try:
             run = await self._run_row(run_id)
             if run.project_id != request.project_id:
@@ -246,6 +271,10 @@ class ChapterAuditor:
             )
             tasks = await self._tasks(request, grounded, user_id)
             tally.claims = len(tasks)
+            if self.quota is not None and tasks:
+                stage = "quota"
+                reservation = await self.quota.reserve(uuid.UUID(user_id), len(tasks))
+                stage = "extraction"
             remembered = await self._suppressions(request, run.triggered_by, tasks)
             for task in tasks:
                 await events.emit(
@@ -257,9 +286,13 @@ class ChapterAuditor:
                     cite_key=task.cite_key,
                 )
             stage = "claims"
-            await self._run_claims(runner, tasks, events, tally, remembered)
+            await self._run_claims(runner, tasks, events, tally, remembered, reservation)
         except Exception as error:
-            logger.exception("audit run %s failed during %s", run_id, stage)
+            if isinstance(error, QuotaExceeded):
+                logger.info("audit run %s exceeds its user's claims: %s", run_id, error)
+            else:
+                logger.exception("audit run %s failed during %s", run_id, stage)
+            await self._give_back(reservation, tally.claims - tally.done)
             details = {"stage": stage, "claims_total": tally.claims, "claims_done": tally.done}
             await self._fail(events, safe_error(error), details)
             return Outcome.FAILED
@@ -347,6 +380,7 @@ class ChapterAuditor:
         events: RunEvents,
         tally: _Tally,
         remembered: dict[str, Suppression],
+        reservation: Reservation | None = None,
     ) -> None:
         slots = asyncio.Semaphore(self.concurrency)
 
@@ -359,6 +393,8 @@ class ChapterAuditor:
                     result = await runner.run(task)
                     record_outcome(span, result)
             await self._record(task, result, events, tally, remembered)
+            if result.cache_hit:
+                await self._give_back(reservation, 1)  # no model call, so free
 
         try:
             async with asyncio.TaskGroup() as group:
@@ -456,6 +492,16 @@ class ChapterAuditor:
             session.add(row)
             await session.flush()
             return row.id
+
+    @staticmethod
+    async def _give_back(reservation: Reservation | None, claims: int) -> None:
+        """Return unused claims; a failure here is logged, never the run's error."""
+        if reservation is None or claims <= 0:
+            return
+        try:
+            await reservation.give_back(claims)
+        except Exception:
+            logger.exception("could not give back %d reserved claims", claims)
 
     async def _fail(self, events: RunEvents, error: str, details: dict[str, Any]) -> bool:
         async with self.sessions() as session, session.begin():
