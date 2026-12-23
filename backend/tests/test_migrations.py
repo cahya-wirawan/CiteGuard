@@ -35,6 +35,8 @@ TABLES = {
     "verified_claim_cache",
     "extraction_cache",
     "author_memories",
+    "plans",
+    "usage_counters",
 }
 
 

@@ -8,7 +8,7 @@ import { expect, test } from "vitest";
 
 import { App, createQueryClient } from "./App";
 import { markWelcomeSeen } from "./onboarding/welcome";
-import { DEMO, installFakeApi, PASSWORD } from "./test/fakeApi";
+import { DEMO, installFakeApi, PASSWORD, problem, STANDARD_USAGE } from "./test/fakeApi";
 
 function LocationProbe() {
   const location = useLocation();
@@ -242,6 +242,36 @@ test("creating a project adds it to the list", async () => {
   expect(await screen.findByRole("link", { name: /Citation Faithfulness in Theses/ })).toBeInTheDocument();
   expect(screen.getByLabelText("Title")).toHaveValue("");
   expect(fake.projects.map((p) => p.title)).toEqual(["Citation Faithfulness in Theses"]);
+});
+
+test("the projects page shows what is left of the plan", async () => {
+  const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+  fake.usage = {
+    ...STANDARD_USAGE,
+    claims: { ...STANDARD_USAGE.claims, used: 500 },
+    lookups: { ...STANDARD_USAGE.lookups, limit: null, used: 37 },
+  };
+  renderApp("/projects");
+
+  const panel = await screen.findByTestId("usage-panel");
+  expect(within(panel).getByText("standard")).toBeInTheDocument();
+  expect(panel).toHaveTextContent(/Monthly limits reset on .*2027 \(UTC\)/);
+  const value = (label: string) => within(panel).getByText(label).nextElementSibling;
+  expect(value("Claims audited this month")).toHaveTextContent("500 of 500, none left");
+  expect(value("Papers added this month")).toHaveTextContent("14 of 200");
+  expect(value("Paper lookups today")).toHaveTextContent("37, no limit");
+  expect(value("Projects")).toHaveTextContent("1 of 10");
+});
+
+test("a project over the plan's limit is refused with the reason", async () => {
+  const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+  fake.on("POST /api/v1/projects", () => problem(409, "project_limit", "Your plan allows 1 project at once."));
+  const user = renderApp("/projects");
+
+  await user.type(await screen.findByLabelText("Title"), "Another thesis");
+  await user.click(screen.getByRole("button", { name: "Create project" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your plan allows 1 project at once.");
 });
 
 test("an expired session is refreshed without leaving the page", async () => {

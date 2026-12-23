@@ -42,6 +42,8 @@ AuthProvider = Literal["dev_local", "google"]
 # A user's account (migration 0012, TDD §8): only `active` users may use the API.
 UserStatus = Literal["pending", "active", "suspended"]
 UserRole = Literal["user", "admin"]
+# What usage_counters count (migration 0013): claims and papers per month, lookups per day.
+UsageMetric = Literal["claims", "papers", "lookups"]
 ContentType = Literal["tex", "md", "bib"]
 IngestStatus = Literal["PENDING", "INDEXED", "FAILED"]
 # A paper's knowledge graph, built after it is INDEXED (migration 0011).
@@ -85,6 +87,62 @@ class User(UUIDv7TimestampMixin, Base):
     # `suspended` by an admin. `admin` may run the administration commands.
     status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
     role: Mapped[str] = mapped_column(Text, server_default=text("'user'"))
+    # The user's limits (migration 0013): `plans.name`, so a renamed plan follows.
+    plan: Mapped[str] = mapped_column(
+        ForeignKey("plans.name", onupdate="CASCADE"), server_default=text("'standard'")
+    )
+
+
+# Limit columns of `plans`; NULL means no limit.
+PLAN_LIMITS = (
+    "claims_per_month",
+    "papers_per_month",
+    "max_projects",
+    "max_papers_per_project",
+    "lookups_per_day",
+)
+
+
+class Plan(UUIDv7TimestampMixin, Base):
+    """A set of usage limits (TDD §8, "Plans and limits"). Every user is on one."""
+
+    __tablename__ = "plans"
+    __table_args__ = (
+        CheckConstraint(
+            " AND ".join(f"({limit} IS NULL OR {limit} >= 0)" for limit in PLAN_LIMITS),
+            name="limits",
+        ),
+        CheckConstraint("concurrent_audits >= 1", name="concurrent_audits"),
+    )
+
+    name: Mapped[str] = mapped_column(Text, unique=True)
+    # Claims audited with a model call per calendar month (UTC); cache hits are free.
+    claims_per_month: Mapped[int | None]
+    # Papers uploaded or imported per month.
+    papers_per_month: Mapped[int | None]
+    max_projects: Mapped[int | None]
+    max_papers_per_project: Mapped[int | None]
+    # Cited-paper lookups per UTC day; they share OpenAlex's daily budget.
+    lookups_per_day: Mapped[int | None]
+    # Audits QUEUED or RUNNING at once, across the user's projects.
+    concurrent_audits: Mapped[int] = mapped_column(server_default=text("1"))
+
+
+class UsageCounter(UUIDv7TimestampMixin, Base):
+    """What one user used of one metric in one period (`YYYY-MM` for claims and
+    papers, `YYYY-MM-DD` for lookups, UTC). A new period is a new row."""
+
+    __tablename__ = "usage_counters"
+    __table_args__ = (
+        UniqueConstraint("user_id", "metric", "period", name="uq_usage_counters_user_id"),
+        CheckConstraint(_one_of("metric", UsageMetric), name="metric"),
+        CheckConstraint("used >= 0", name="used"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    metric: Mapped[str] = mapped_column(Text)
+    period: Mapped[str] = mapped_column(Text)
+    used: Mapped[int] = mapped_column(server_default=text("0"))
 
 
 class Project(UUIDv7TimestampMixin, Base):

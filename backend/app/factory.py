@@ -22,6 +22,7 @@ from app.api import (
     papers,
     patches,
     projects,
+    usage,
     workers,
 )
 from app.api.errors import install_error_handlers
@@ -115,6 +116,7 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     v1.include_router(memories.router)
     v1.include_router(graph.router)
     v1.include_router(workers.router)
+    v1.include_router(usage.router)
     v1.include_router(
         auth_routes.build_router(strategy, secure=settings.environment == "production")
     )

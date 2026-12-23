@@ -12,11 +12,13 @@ agents in `test_audit_one.py`); a crash mid-run leaves the run `FAILED`, not
 """
 
 import asyncio
+import inspect
 import json
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import aio_pika
@@ -29,7 +31,16 @@ from app.audit.chapter import INTERRUPTED_ERROR, ChapterAuditor, Outcome, safe_e
 from app.audit.events import AmqpEventPublisher, RunEvents
 from app.audit.pipeline import AgentConfig, ClaimPipeline
 from app.audit.settings import AuditSettings
-from app.db.models import AuditEvent, AuditRun, ClaimAudit, Paper, Project, RevisionPatch, User
+from app.db.models import (
+    AuditEvent,
+    AuditRun,
+    ClaimAudit,
+    Paper,
+    Plan,
+    Project,
+    RevisionPatch,
+    User,
+)
 from app.messaging.consumer import delivery_count
 from app.messaging.topology import (
     AUDIT_CHAPTER,
@@ -40,6 +51,8 @@ from app.messaging.topology import (
 )
 from app.pipeline.cache import MemoryClaimCache
 from app.pipeline.state import ClaimResult, ClaimTask
+from app.usage import counters
+from app.usage.gate import UsageGate
 from app.workers import audit_worker
 from app.workers.audit_worker import Pipelines, handle
 from citeguard_contracts import (
@@ -57,11 +70,12 @@ from citeguard_contracts import (
 from citeguard_contracts import (
     RevisionPatch as PatchContract,
 )
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 Sessions = async_sessionmaker[AsyncSession]
 
+REPO = Path(__file__).resolve().parents[2]
 CHAPTER = "chapters/related-work.tex"
 DOC = "ab" * 32
 INDEXED = "lindqvist2021"
@@ -802,3 +816,92 @@ def test_the_worker_exits_without_the_litellm_server(
     assert capsys.readouterr().err.startswith(
         "error: running agents needs LITELLM_BASE_URL and LITELLM_API_KEY"
     )
+
+
+# --- the claim reservation (W4-11, TDD §8) -------------------------------------------
+
+
+async def limit_claims(sessions: Sessions, limit: int | None) -> None:
+    async with sessions() as session, session.begin():
+        await session.execute(
+            update(Plan).where(Plan.name == "standard").values(claims_per_month=limit)
+        )
+
+
+async def claims_used(sessions: Sessions, seeded: Seeded) -> int:
+    async with sessions() as session:
+        return await counters.used(session, seeded.user, "claims")
+
+
+def gated(
+    sessions: Sessions,
+    extractor: FakeExtractor,
+    runner: FakeRunner,
+    publisher: Any = None,
+    concurrency: int = 2,
+) -> ChapterAuditor:
+    return ChapterAuditor(sessions, extractor, lambda profile: runner,
+                          publisher or RecordingPublisher(), concurrency=concurrency,
+                          row_wait_seconds=0.5, quota=UsageGate(sessions))  # fmt: skip
+
+
+async def test_a_run_over_the_claim_limit_fails_before_any_claim_runs(
+    sessions: Sessions,
+) -> None:
+    seeded = await seed(sessions)
+    await limit_claims(sessions, 4)
+    run_id = await new_run(sessions, seeded)
+    runner = FakeRunner(BEHAVIOURS)
+    publisher = RecordingPublisher()
+
+    outcome = await gated(sessions, FakeExtractor(CHAPTER_CLAIMS), runner, publisher).audit(
+        request_for(run_id, seeded)
+    )
+
+    assert outcome is Outcome.FAILED
+    assert runner.tasks == [], "no per-claim agent ran"
+    run = await run_row(sessions, run_id)
+    assert run.metrics_summary is not None
+    assert run.metrics_summary["stage"] == "quota"
+    assert run.metrics_summary["error"].startswith(
+        "This needs 5, and 4 of your 4 claims audited this month are left."
+    )
+    assert types_of(publisher.events) == ["RUN_FAILED"], "no claim was announced"
+    assert await claims_used(sessions, seeded) == 0
+
+
+async def test_a_run_counts_only_the_claims_that_called_a_model(sessions: Sessions) -> None:
+    seeded = await seed(sessions)
+    await limit_claims(sessions, 5)
+    run_id = await new_run(sessions, seeded)
+
+    outcome = await gated(sessions, FakeExtractor(CHAPTER_CLAIMS), FakeRunner(BEHAVIOURS)).audit(
+        request_for(run_id, seeded)
+    )
+
+    assert outcome is Outcome.COMPLETED
+    assert await claims_used(sessions, seeded) == 4, "marsh2022 was a cache hit"
+
+
+async def test_a_failed_run_gives_back_the_claims_it_did_not_finish(sessions: Sessions) -> None:
+    seeded = await seed(sessions)
+    run_id = await new_run(sessions, seeded)
+    claims = [claim(INDEXED, 6), claim("novak2020", 22), claim("okafor2019", 40)]
+    runner = FakeRunner(BEHAVIOURS | {"novak2020": broken}, hold={"okafor2019"}, slow={"novak2020"})
+
+    outcome = await gated(sessions, FakeExtractor(claims), runner, concurrency=3).audit(
+        request_for(run_id, seeded)
+    )
+
+    assert outcome is Outcome.FAILED
+    assert (await run_row(sessions, run_id)).metrics_summary["claims_done"] == 1  # type: ignore[index]
+    assert await claims_used(sessions, seeded) == 1, "only the finished claim counts"
+
+
+def test_the_benchmark_runners_count_nothing() -> None:
+    """The ablation and memory runners build their ChapterAuditor without a
+    gate, so a plan's limits never change a measurement (TDD §8)."""
+    assert inspect.signature(ChapterAuditor).parameters["quota"].default is None
+    for runner in ("ablation/runner.py", "memory/runner.py"):
+        source = (REPO / "benchmarks/citeguard_bench" / runner).read_text()
+        assert "ChapterAuditor(" in source and "quota" not in source, runner

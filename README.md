@@ -255,6 +255,30 @@ docker compose exec backend-api python -m app.auth.admin demote ada@example.org
 
 Make the first admin this way after signing in once: under `approval`, `activate` your own account and then `promote` it. Admins have no extra pages yet; the role decides who may use the administration routes planned in TDD §8.
 
+### Usage limits
+
+Each account is on a plan that limits what it may use (TDD §8, "Plans and limits"). Every account starts on `standard`:
+
+| Limit | `standard` | Counted |
+| :--- | ---: | :--- |
+| Claims audited | 500 | per month; a claim answered from the cache is free |
+| Papers added | 200 | per month, uploaded or imported |
+| Paper lookups | 1000 | per day |
+| Projects | 10 | at once |
+| Papers per project | 300 | at once |
+| Audits running | 1 | at once |
+
+Months and days are in UTC. Work over a limit is refused before it starts, with the reason and the reset date; a run whose chapter has more claims than are left fails before any claim is audited. Users see what is left on the projects page. The `unlimited` plan has no limits and three audits at a time, for the group's own benchmark and demo accounts. Plans are changed with the same command:
+
+```bash
+docker compose exec backend-api python -m app.auth.admin plans
+docker compose exec backend-api python -m app.auth.admin plan standard --claims-per-month 1000 --max-projects none
+docker compose exec backend-api python -m app.auth.admin plan thesis-group --claims-per-month 2000
+docker compose exec backend-api python -m app.auth.admin set-plan ada@example.org unlimited
+```
+
+`plan` changes only the limits it is given, and creates the plan if it does not exist (with no other limits); `none` removes a limit. A change applies at once, also to what was used this month. `list` shows each account's plan.
+
 ## Observability
 
 API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry trace per audit, exported to LangFuse by the API, the audit worker and the MCP servers. Without LangFuse keys, every service runs without tracing. The workbench's telemetry drawer shows each claim's agent steps, tokens and cache hits from the progress stream, and links to the trace. Trace context crosses RabbitMQ in the message properties. Spans record token counts, cache hits, retrieval scores and judge retry counts. Evaluation runs attach scores such as `verdict_exact_match` and `quote_groundedness`.

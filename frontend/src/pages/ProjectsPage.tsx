@@ -13,6 +13,7 @@ import { describeError, type Project } from "@/lib/api";
 import { hasSeenWelcome } from "@/onboarding/welcome";
 import { FormError } from "@/pages/LoginPage";
 import { useCreateProject, useProjects } from "@/projects/queries";
+import { UsagePanel } from "@/usage/UsagePanel";
 
 const MAX_TITLE = 200;
 
@@ -60,7 +61,10 @@ export function ProjectsPage() {
             </ul>
           )}
         </section>
-        <NewProjectForm />
+        <div className="grid content-start gap-6">
+          <NewProjectForm />
+          <UsagePanel />
+        </div>
       </div>
     </AppShell>
   );

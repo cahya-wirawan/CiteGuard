@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { AuthConfig, Paper, PaperImport, Project, User, Workers } from "@/lib/api";
+import type { AuthConfig, Paper, PaperImport, Project, Usage, User, Workers } from "@/lib/api";
 
 /** A fake of the backend's /api/v1 routes, installed as `fetch`. It answers with
  * the same status codes and problem documents as the real API (TDD §7.1, §8). */
@@ -15,6 +15,17 @@ export const DEMO: User = {
 };
 
 export const PASSWORD = "citeguard-demo";
+
+/** GET /usage for a user on the `standard` plan early in December 2026. */
+export const STANDARD_USAGE: Usage = {
+  plan: "standard",
+  claims: { limit: 500, used: 120, period: "2026-12", resets_at: "2027-01-01T00:00:00Z" },
+  papers: { limit: 200, used: 14, period: "2026-12", resets_at: "2027-01-01T00:00:00Z" },
+  lookups: { limit: 1000, used: 0, period: "2026-12-03", resets_at: "2026-12-04T00:00:00Z" },
+  projects: { limit: 10, used: 1 },
+  concurrent_audits: { limit: 1, used: 0 },
+  max_papers_per_project: 300,
+};
 
 type Handler = (body: unknown) => Response | Promise<Response>;
 
@@ -47,6 +58,8 @@ export interface FakeApi {
   papers: Record<string, Paper[]>;
   /** GET /workers: both running unless a test stops one. */
   workers: Workers;
+  /** GET /usage. */
+  usage: Usage;
   /** Moves a paper on, as the ingest worker would. */
   ingest: (citeKey: string, change: Partial<Paper>) => void;
   /** Overrides one route, as "METHOD /path". */
@@ -64,6 +77,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     user: DEMO,
     papers: {},
     workers: { ingest: { running: true }, audit: { running: true } },
+    usage: STANDARD_USAGE,
     ingest: (citeKey, change) => {
       for (const papers of Object.values(api.papers)) {
         const index = papers.findIndex((paper) => paper.cite_key === citeKey);
@@ -183,6 +197,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
       return new Response(null, { status: 204 });
     },
     "GET /api/v1/workers": () => authenticated(() => json(200, api.workers)),
+    "GET /api/v1/usage": () => authenticated(() => json(200, api.usage)),
     "GET /api/v1/projects": () => authenticated(() => json(200, { items: api.projects })),
     "POST /api/v1/projects": (body) =>
       authenticated(() => {

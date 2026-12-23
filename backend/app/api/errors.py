@@ -19,7 +19,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
@@ -34,6 +34,9 @@ class FieldError(BaseModel):
 
 
 class Problem(BaseModel):
+    # Some codes add members of their own (`quota_exceeded`: metric, limit, …).
+    model_config = ConfigDict(extra="allow")
+
     type: str = "about:blank"
     title: str
     status: int
@@ -45,11 +48,20 @@ class Problem(BaseModel):
 class ApiError(Exception):
     """An expected error with a stable code, e.g. ApiError(409, "duplicate_email")."""
 
-    def __init__(self, status: int, code: str, detail: str | None = None) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        detail: str | None = None,
+        extra: Mapping[str, Any] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__(detail or code)
         self.status = status
         self.code = code
         self.detail = detail
+        self.extra = dict(extra or {})
+        self.headers = dict(headers or {})
 
 
 def _default_code(status: int) -> str:
@@ -63,6 +75,7 @@ def problem_response(
     detail: str | None = None,
     errors: list[FieldError] | None = None,
     headers: Mapping[str, str] | None = None,
+    extra: Mapping[str, Any] | None = None,
 ) -> JSONResponse:
     problem = Problem(
         title=HTTPStatus(status).phrase,
@@ -70,6 +83,7 @@ def problem_response(
         detail=detail,
         code=code or _default_code(status),
         errors=errors,
+        **(extra or {}),
     )
     return JSONResponse(
         problem.model_dump(exclude_none=True),
@@ -81,7 +95,9 @@ def problem_response(
 
 async def _api_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ApiError)
-    return problem_response(exc.status, exc.code, exc.detail)
+    return problem_response(
+        exc.status, exc.code, exc.detail, headers=exc.headers or None, extra=exc.extra
+    )
 
 
 async def _http_error(request: Request, exc: Exception) -> Response:

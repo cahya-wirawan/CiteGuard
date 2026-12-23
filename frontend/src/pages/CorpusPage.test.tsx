@@ -377,6 +377,34 @@ describe("papers a chapter cites", () => {
 
   const row = (key: string) => screen.getByTestId(`cited-${key}`);
 
+  test("the lookups stop at the daily limit and say so once", async () => {
+    const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+    serve(fake);
+    const looked: unknown[] = [];
+    const DETAIL = "You have used 2 of your 2 paper lookups today. The limit resets on 2026-12-04 (UTC).";
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/papers/lookup`, async (body) => {
+      looked.push(body);
+      // The third is refused at once, before the first two have answered.
+      if (looked.length > 2) {
+        return problem(429, "quota_exceeded", DETAIL, { metric: "lookups", limit: 2, used: 2 });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return json(200, found({ match: "arxiv", pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv" }));
+    });
+    const user = renderCorpus();
+    const chapter = await screen.findByLabelText("Chapter");
+    await waitFor(() => expect(chapter).toHaveValue(CHAPTER));
+    await user.click(screen.getByRole("button", { name: "List the cited papers" }));
+
+    expect(await screen.findByText(DETAIL)).toBeInTheDocument();
+    await waitFor(() => expect(within(row("doi2019")).getByRole("checkbox")).toBeInTheDocument());
+    expect(looked).toHaveLength(3);
+    for (const key of ["title2022", "closed2020", "failing2023"]) {
+      expect(within(row(key)).getByText(/daily lookup limit/)).toBeInTheDocument();
+    }
+    expect(screen.getAllByText(DETAIL)).toHaveLength(1);
+  });
+
   test("the cited papers are looked up and the approved ones added", async () => {
     const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
     const served = serve(fake);

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, type Project } from "@/lib/api";
+import { usageKey } from "@/usage/queries";
 
 export const projectsKey = ["projects"] as const;
 
@@ -28,6 +29,7 @@ export function useCreateProject() {
         projects ? [...projects, project] : projects,
       );
       void queryClient.invalidateQueries({ queryKey: projectsKey, exact: true });
+      void queryClient.invalidateQueries({ queryKey: usageKey });
     },
   });
 }
