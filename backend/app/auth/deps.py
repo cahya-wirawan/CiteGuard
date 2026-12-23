@@ -1,5 +1,6 @@
 """Who is calling: `CurrentUser` for routes that need a logged-in user with an
-active account, and `OwnedProject` for routes under /projects/{project_id}."""
+active account, `AdminUser` for the administration routes, and `OwnedProject`
+for routes under /projects/{project_id}."""
 
 import re
 import uuid
@@ -64,6 +65,17 @@ async def get_current_user(user: SignedInUser) -> User:
 
 
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_admin_user(user: CurrentUser) -> User:
+    """An active admin. Anyone else gets the 404 of a route that does not exist, so
+    the administration routes cannot be discovered (TDD §8, "Accounts")."""
+    if user.role != "admin":
+        raise ApiError(404, "not_found", "Not Found")
+    return user
+
+
+AdminUser = Annotated[User, Depends(get_admin_user)]
 
 
 def normalize_email(value: str) -> str:

@@ -43,6 +43,11 @@ const ProjectGraphPage = lazy(() =>
 // The benchmark dashboard (W4-07), with the results summaries read at build time.
 const BenchmarksPage = lazy(() => import("@/pages/BenchmarksPage"));
 
+// The administration page (W4-11), opened only by admins.
+const AdminPage = lazy(() =>
+  import("@/admin/AdminPage").then((module) => ({ default: module.AdminPage })),
+);
+
 const pageFallback = <LoadingState className="p-6" />;
 
 // The workbench over recorded data, in the development server only (and in tests).
@@ -118,6 +123,16 @@ export function AppRoutes() {
           <RequireAccount>
             <Suspense fallback={pageFallback}>
               <BenchmarksPage />
+            </Suspense>
+          </RequireAccount>
+        }
+      />
+      <Route
+        path="/admin"
+        element={
+          <RequireAccount>
+            <Suspense fallback={pageFallback}>
+              <AdminPage />
             </Suspense>
           </RequireAccount>
         }

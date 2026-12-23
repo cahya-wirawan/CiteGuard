@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 import app as app_package
 from app.api import (
+    admin,
     audits,
     discovery,
     files,
@@ -117,6 +118,7 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     v1.include_router(graph.router)
     v1.include_router(workers.router)
     v1.include_router(usage.router)
+    v1.include_router(admin.router)
     v1.include_router(
         auth_routes.build_router(strategy, secure=settings.environment == "production")
     )

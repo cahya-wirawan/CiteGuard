@@ -11,9 +11,9 @@ unit; the caller commits.
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Final
+from typing import Final, cast
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,6 +87,30 @@ async def used(
         )
     )
     return value or 0
+
+
+async def used_by(
+    db: AsyncSession, user_ids: list[uuid.UUID], now: datetime | None = None
+) -> dict[uuid.UUID, dict[UsageMetric, int]]:
+    """Each user's use of every metric in the current period, zero when unused."""
+    metrics: tuple[UsageMetric, ...] = ("claims", "papers", "lookups")
+    found: dict[uuid.UUID, dict[UsageMetric, int]] = {
+        user_id: dict.fromkeys(metrics, 0) for user_id in user_ids
+    }
+    if not user_ids:
+        return found
+    periods = [
+        (UsageCounter.metric == metric) & (UsageCounter.period == period_of(metric, now))
+        for metric in metrics
+    ]
+    rows = await db.execute(
+        select(UsageCounter.user_id, UsageCounter.metric, UsageCounter.used).where(
+            UsageCounter.user_id.in_(user_ids), or_(*periods)
+        )
+    )
+    for user_id, metric, value in rows:
+        found[user_id][cast(UsageMetric, metric)] = value
+    return found
 
 
 async def take(

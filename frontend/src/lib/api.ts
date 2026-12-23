@@ -104,6 +104,49 @@ export interface Usage {
   max_papers_per_project: number | null;
 }
 
+/** An account as the administration routes show it (TDD §8, W4-11). */
+export interface AdminAccount {
+  id: string;
+  email: string;
+  display_name: string | null;
+  auth_provider: "dev_local" | "google";
+  status: User["status"];
+  role: User["role"];
+  plan: string;
+  created_at: string;
+  /** Claims and papers this month, lookups today (UTC). */
+  usage: { claims: number; papers: number; lookups: number };
+}
+
+export interface AdminAccountPage {
+  items: AdminAccount[];
+  total: number;
+}
+
+/** PATCH /admin/users/{id}: only the fields sent change. */
+export interface AccountChange {
+  status?: "active" | "suspended";
+  role?: User["role"];
+  plan?: string;
+}
+
+/** The limits of a plan; null is no limit. */
+export interface PlanLimits {
+  claims_per_month: number | null;
+  papers_per_month: number | null;
+  max_projects: number | null;
+  max_papers_per_project: number | null;
+  lookups_per_day: number | null;
+  concurrent_audits: number;
+}
+
+export interface Plan extends PlanLimits {
+  id: string;
+  name: string;
+  /** Accounts on this plan. */
+  users: number;
+}
+
 /** GET /workers: whether a worker consumes each command queue. */
 export interface Workers {
   ingest: { running: boolean };
@@ -446,6 +489,29 @@ export const api = {
   workers: () => request<Workers>("/workers"),
   /** The caller's plan, each limit and its use in the current period. */
   usage: () => request<Usage>("/usage"),
+
+  /** Admins only; anyone else gets 404. Newest first. */
+  adminAccounts: (query: { status?: User["status"]; limit: number; offset: number }) => {
+    const params = new URLSearchParams({ limit: String(query.limit), offset: String(query.offset) });
+    if (query.status) params.set("status", query.status);
+    return request<AdminAccountPage>(`/admin/users?${params.toString()}`);
+  },
+
+  changeAccount: (id: string, change: AccountChange) =>
+    request<AdminAccount>(`/admin/users/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    }),
+
+  adminPlans: async (): Promise<Plan[]> => (await request<{ items: Plan[] }>("/admin/plans")).items,
+
+  createPlan: (plan: PlanLimits & { name: string }) => request<Plan>("/admin/plans", json(plan)),
+
+  changePlan: (id: string, change: Partial<PlanLimits> & { name?: string }) =>
+    request<Plan>(`/admin/plans/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(change),
+    }),
 
   listAudits: async (projectId: string): Promise<AuditRunListItem[]> =>
     (await request<{ items: AuditRunListItem[] }>(`/projects/${encodeURIComponent(projectId)}/audits`))

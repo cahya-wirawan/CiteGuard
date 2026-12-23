@@ -18,8 +18,9 @@ const PROJECT = { id: report.project_id, title: "Thesis", created_at: "2026-11-3
 const RUN = report.run_id;
 const P = `/api/v1/projects/${PROJECT.id}`;
 
-function world(session: "valid" | "none" = "valid") {
-  const fake = installFakeApi({ session, projects: [PROJECT] });
+function world(session: "valid" | "none" | "admin" = "valid") {
+  const fake = installFakeApi({ session: session === "admin" ? "valid" : session, projects: [PROJECT] });
+  if (session === "admin") fake.user = { ...fake.user, role: "admin" };
   fake.on(`GET ${P}/audits`, () =>
     json(200, {
       items: [
@@ -59,7 +60,7 @@ function renderAt(path: string) {
   );
 }
 
-const PAGES: { name: string; path: string; ready: () => Promise<unknown>; session?: "none" }[] = [
+const PAGES: { name: string; path: string; ready: () => Promise<unknown>; session?: "none" | "admin" }[] = [
   {
     name: "landing",
     path: "/",
@@ -120,6 +121,12 @@ const PAGES: { name: string; path: string; ready: () => Promise<unknown>; sessio
     name: "benchmarks",
     path: "/benchmarks",
     ready: () => screen.findByRole("heading", { name: "Ablations" }),
+  },
+  {
+    name: "administration",
+    path: "/admin",
+    session: "admin",
+    ready: () => screen.findByText("newcomer@uni.example"),
   },
   { name: "404", path: "/no/such/page", ready: () => screen.findByText("Page not found") },
 ];
