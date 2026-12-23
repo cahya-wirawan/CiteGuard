@@ -736,10 +736,10 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 | `GET /api/v1/health/ready` | Readiness: `200` when the database and RabbitMQ each answer within 3 seconds, `503` otherwise, with `checks: {database, rabbitmq}`. The failure reason is logged, never returned. | Public |
 | `GET /api/v1/workers` | Whether the workers run (W4-01): `{ingest: {running}, audit: {running}}`, true when the command queue (`q.ingest.paper`, `q.audit.chapter`) has a consumer, read with a passive queue declare (`Broker.consumers`). Neither the number of workers nor the queue lengths are returned, because they would tell one user about the others' activity. `503 broker_unavailable` when RabbitMQ does not answer within 3 seconds. The ingest worker also consumes `q.graph.paper`, so `ingest` covers the graph too. The corpus view asks while a paper or its graph is `PENDING`, and the project page and the workbench while a run is `QUEUED` or `RUNNING`, every 10 seconds. Without a worker they say the work is waiting for one, instead of showing it in progress. | Authenticated |
 | `GET /api/v1/auth/config` | Returns the active auth mode (`dev` or `prod`) and its `login_url` (a POST target in dev mode, a browser redirect in prod mode) so the frontend renders the appropriate login UI. | Public |
-| `GET /api/v1/auth/me` | Returns the logged-in user (`id`, `email`, `display_name`, `auth_provider`). | Authenticated |
+| `GET /api/v1/auth/me` | Returns the logged-in user (`id`, `email`, `display_name`, `auth_provider`, `status`, `role`), whatever the account's status, so that a pending or suspended user learns why every other route answers `403` (§8, "Accounts"). | Authenticated |
 | `POST /api/v1/auth/dev/login` | Enabled **only** when `AUTH_MODE=dev`. Validates simple email/password or dev test user and sets HTTP-only JWT cookie. | Public (Dev only) |
 | `GET /api/v1/auth/google/login` & `/callback` | Enabled when `AUTH_MODE=prod`. Runs OAuth 2.0 Authorization Code + PKCE flow, verifies Google ID token, upserts user, and sets HTTP-only cookie. | Public (Prod only) |
-| `POST /api/v1/auth/dev/register` | Enabled **only** when `AUTH_MODE=dev`. Creates a local email/password user. | Public (Dev only) |
+| `POST /api/v1/auth/dev/register` | Enabled **only** when `AUTH_MODE=dev`. Creates a local email/password user under the sign-up policy (§8, "Accounts"): `pending` under `SIGNUP_MODE=approval`, `403 signup_closed` for an email that `allowlist` does not list. | Public (Dev only) |
 | `POST /api/v1/auth/refresh` | Exchanges a valid refresh-token cookie for a new 15-minute access token (rotating the refresh token). | Refresh cookie |
 | `POST /api/v1/auth/logout` | Revokes the refresh token and clears both cookies. Needs only the refresh cookie, so a user with an expired access token can still log out, and always answers `204`. | Refresh cookie |
 | `POST /api/v1/projects` | Creates a thesis project (`{title}`, 1 to 200 characters after trimming) owned by the caller and reserves its LightRAG workspace name `p<32 hex digits of the project ID>`: LightRAG's safe names are lowercase letters and digits, starting with a letter, at most 41 characters, which a hyphenated UUID is not. LightRAG creates the workspace's rows and Neo4j label on the first insert. Returns `201` with a `Location` header. | Authenticated |
@@ -789,7 +789,7 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 | :--- | :--- | :--- |
 | **Login Mechanism** | Simple email + password form (Argon2id hashed in PostgreSQL) + optional seeded demo account (`researcher@citeguard.local`). | Google OAuth 2.0 / OIDC (Authorization Code Flow with PKCE + signed `state` & `nonce` cookies via `Authlib`). |
 | **Route Registration** | `/auth/dev/login` and `/auth/dev/register` registered; Google OAuth routes disabled. | `/auth/google/login` and `/auth/google/callback` registered; dev login routes return `404` (never mounted in FastAPI router). |
-| **User Provisioning** | Local seed script or dev signup endpoint. | Just-In-Time (JIT) provisioning keyed on verified Google `sub` claim (`email_verified == true` enforced). |
+| **User Provisioning** | Local seed script or dev signup endpoint, under the sign-up policy (`SIGNUP_MODE`, default `open`). | Just-In-Time (JIT) provisioning keyed on verified Google `sub` claim (`email_verified == true` enforced), under the sign-up policy (`SIGNUP_MODE`, default `approval`). |
 | **Production Safety Gate** | App startup asserts `ENVIRONMENT != "production"` if `AUTH_MODE == "dev"` (fail-closed startup check). | Requires `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI`, and 256-bit `JWT_SECRET_KEY`. |
 
 **Sessions.** Both strategies end in the same session, implemented in `backend/app/auth/`:
@@ -801,7 +801,7 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 
 **Dev mode.** Emails are trimmed and lower-cased; passwords have 8 to 128 characters (the upper bound caps the Argon2 work per request). A wrong password and an unknown email give the same `401` (`code: invalid_credentials`) and take the same time, because an unknown email is checked against a dummy hash. Hashes are rehashed at login when the Argon2 parameters change. `uv run python -m app.auth.seed [--password …]` creates the demo account `researcher@citeguard.local` (password `citeguard-demo` by default) or resets its password; it refuses to run unless `AUTH_MODE=dev`.
 
-**Prod mode.** Authlib's Starlette client registers Google from its discovery document with `code_challenge_method=S256`. The state, nonce and PKCE verifier live in a signed cookie (`citeguard_oauth`, 10 minutes, path `/api/v1/auth/google`). After the callback the browser is redirected (`303`) to `FRONTEND_URL` with the session cookies set, or to `FRONTEND_URL/login?error=<code>` (`google_login_failed`, `email_not_verified`, `email_in_use`). A Google account is matched on `sub`; a new `sub` whose email already belongs to another account is refused rather than linked. The flow is verified end to end in W4-06.
+**Prod mode.** Authlib's Starlette client registers Google from its discovery document with `code_challenge_method=S256`. The state, nonce and PKCE verifier live in a signed cookie (`citeguard_oauth`, 10 minutes, path `/api/v1/auth/google`). After the callback the browser is redirected (`303`) to `FRONTEND_URL` with the session cookies set, or to `FRONTEND_URL/login?error=<code>` (`google_login_failed`, `email_not_verified`, `email_in_use`, `signup_closed`). A Google account is matched on `sub`; a new `sub` whose email already belongs to another account is refused rather than linked. The flow is verified end to end in W4-06.
 
 **Error model.** Every error response is an RFC 9457 problem document with media type `application/problem+json`: `type` (always `about:blank`), `title` (the HTTP reason phrase), `status`, an optional `detail` for people, and `code`, a stable snake-case name for the frontend to switch on (`not_found`, `validation_failed`, `duplicate_email`, …). Validation errors add `errors`, one `{loc, msg, type}` per invalid field; the submitted values are never echoed, because they may contain a password. Unhandled exceptions become a bare `500` with `code: internal_error`, and the traceback goes to the log only. Route code raises `ApiError(status, code, detail)` from `app/api/errors.py`.
 
@@ -811,9 +811,9 @@ Authentication uses a clean **Strategy Pattern** controlled by `AUTH_MODE` (`dev
 
 Authorization is enforced on every FastAPI dependency (`require_project_owner`) so users can only access thesis files, Neo4j workspaces, and audit traces belonging to projects they own. Routes under `/projects/{project_id}` take the project through `OwnedProject` (`app/auth/deps.py`). A project that belongs to someone else answers the same `404` (`code: project_not_found`) as one that does not exist, so project IDs cannot be probed.
 
-### User Management and Usage Limits (planned, W4-11)
+### User Management and Usage Limits (W4-11; accounts implemented, the rest planned)
 
-**Status: design only; nothing below is implemented yet.** When it is, its routes move into the table of §7.1, its tables into §6.1, its variables into §11.3, `.env.example` and the README, and this heading loses "planned".
+**Status.** Implemented: "Accounts" below (status, role, the sign-up policy and `python -m app.auth.admin`), its two variables and the frontend's account pages. Planned: plans and limits, usage counting, the administration routes and page, and the LiteLLM backstop. As each part is implemented, its routes move into the table of §7.1, its tables into §6.1 and its variables into §11.3, `.env.example` and the README.
 
 **The gap it closes.** In prod mode any Google account with a verified email gets an account on first login, and nothing limits what an account spends. Every audit and every paper ingestion calls the group's LiteLLM server, so anyone who can sign in can spend its budget (`docs/THREAT_MODEL.md`, "A user spends the LiteLLM budget"). This section adds three things: who may use a deployment, how much each user may use it, and who administers both.
 
@@ -827,7 +827,9 @@ Authorization is enforced on every FastAPI dependency (`require_project_owner`) 
 
 #### Accounts: status, role and sign-up policy
 
-Two columns on `users`, added with a migration that sets every existing user `active` and `user`:
+**As implemented (W4-11):** migration `0012`, `app/auth/signup.py`, `app/auth/accounts.py`, `app/auth/admin.py`; tests in `backend/tests/test_accounts.py`.
+
+Two columns on `users`, added with migration `0012`, which sets every existing user `active` and `user`:
 
 | Column | Values | Meaning |
 | :--- | :--- | :--- |
@@ -844,9 +846,9 @@ Two columns on `users`, added with a migration that sets every existing user `ac
 
 A refused Google login redirects to `FRONTEND_URL/login?error=signup_closed`; a refused dev registration answers `403 signup_closed`. The policy applies only to new accounts: an existing account is governed by its `status`, so removing an address from the allowlist does not lock out its user (an admin suspends them).
 
-**Enforcement.** `get_current_user` (`app/auth/deps.py`), behind `CurrentUser`, refuses a user who is not `active` with `403`, `code` `account_pending` or `account_suspended`. A new dependency, `SignedInUser`, accepts any status and is used only by `GET /auth/me` (which gains `status` and `role`) and `POST /auth/logout`, so the frontend can show a "waiting for approval" or "account suspended" page instead of an error. `AdminUser` additionally requires `role = admin` and answers `404 not_found` otherwise, so the administration routes cannot be discovered. Suspending a user revokes all their refresh tokens; their access token expires within its 15 minutes. Their queued audits are marked `FAILED` with the error "account suspended"; a running audit finishes.
+**Enforcement.** `get_current_user` (`app/auth/deps.py`), behind `CurrentUser`, refuses a user who is not `active` with `403`, `code` `account_pending` or `account_suspended`. `SignedInUser` (`get_signed_in_user`) accepts any status and is used only by `GET /auth/me`, which returns `status` and `role`, so the frontend shows a "waiting for approval" or "account suspended" page instead of an error. `POST /auth/logout` and `/auth/refresh` need only the refresh cookie, as before. A pending or suspended user can still log in, and then sees that page. Suspending a user (`app.auth.accounts.suspend`) revokes all their refresh tokens, so their access token ends the session within its 15 minutes, and marks their `QUEUED` audits `FAILED` with `stage: "suspended"` (the progress stream notices a run failed from outside, §7.1); a running audit finishes. Planned with the administration routes: `AdminUser`, which additionally requires `role = admin` and answers `404 not_found` otherwise, so those routes cannot be discovered.
 
-**The first admin** is made from the command line, not from a variable, so a leaked environment cannot create one: `python -m app.auth.admin promote <email>` (also `demote`, `activate`, `suspend`). It works on an existing account, so the person logs in once first. The API refuses to demote or suspend the last active admin (`409 last_admin`).
+**The first admin** is made from the command line, not from a variable, so a leaked environment cannot create one: `python -m app.auth.admin promote <email>` (also `demote`, `activate`, `suspend`, and `list [--status …]`; README, "Managing accounts"). It works on an existing account, so the person logs in once first; only an active account can be promoted, so under `approval` it is activated first. The last active admin can be neither demoted nor suspended: the active admins are locked (`SELECT … FOR UPDATE`) while the change is checked, the command exits with status 1, and the administration routes will answer `409 last_admin`.
 
 #### Plans and limits
 
@@ -905,7 +907,7 @@ Admins see accounts and usage, never another user's projects, files, papers or r
 #### Frontend
 
 * A usage panel on the projects page: claims and papers left this month, with the reset date.
-* "Waiting for approval" and "Account suspended" pages for `account_pending` and `account_suspended`.
+* **Implemented:** "Waiting for approval" and "Account suspended" pages (`src/pages/AccountStatusPage.tsx`). `RequireAccount` wraps every logged-in route: after `RequireAuth` it shows the page for a user whose `status` is not `active`, with a way to log out, and the app makes no other API call. The login page explains `?error=signup_closed`.
 * `quota_exceeded`, `audit_in_progress` and the run's `stage: "quota"` error shown with what ran out and when it resets, in the style of the worker notice (`src/components/WorkerNotice.tsx`).
 * An administration page at `/admin`, linked only for admins: users (activate, suspend, change plan) and plans. It is added to `src/a11y.test.tsx` like every page.
 
@@ -914,6 +916,8 @@ Admins see accounts and usage, never another user's projects, files, papers or r
 Every model call carries the CiteGuard user's ID (the UUID, never the email) in LiteLLM's `user` field, so the group's LiteLLM server can attribute spend and enforce its own per-user budgets. How ADK's `LiteLlm` wrapper passes the field is to be checked against the pinned versions in W4-11. LiteLLM refuses a request over budget before calling the provider, by default with `422` and error type `budget_exceeded`. `app/llm.py` already treats `422` as final (only `408`, `429` and `5xx` are retried); if the server is configured to answer `429`, the client must recognise `budget_exceeded` and not retry it. Since nothing is retried within an audit run (`app/audit/chapter.py`), such a refusal fails the run like any other model error.
 
 #### Configuration
+
+**Implemented.** Both variables are passed to `backend-api` in Compose (§11.3) and listed in `.env.example` and the README.
 
 | Variable | Default | Meaning |
 | :--- | :--- | :--- |
@@ -1475,6 +1479,9 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       # The browser reaches the API through the frontend's origin.
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/api/v1/auth/google/callback}
+      # Who gets an account (TDD §8): unset is open in dev mode, approval in prod mode.
+      SIGNUP_MODE: ${SIGNUP_MODE:-}
+      SIGNUP_ALLOWLIST: ${SIGNUP_ALLOWLIST:-}
     volumes:
       - ${PROJECTS_DIR:-./projects}:/data/projects:ro
       - paper_storage:/data/papers # uploaded reference PDFs, read by ingest-worker

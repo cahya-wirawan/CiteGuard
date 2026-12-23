@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request, Response
 from app.api.deps import SessionDep
 from app.api.errors import ApiError
 from app.auth import sessions
-from app.auth.deps import CurrentUser, TokensDep
+from app.auth.deps import SignedInUser, TokensDep
 from app.auth.strategies import AuthConfig, AuthStrategy, UserOut
 
 
@@ -17,7 +17,7 @@ def build_router(strategy: AuthStrategy, secure: bool) -> APIRouter:
         return strategy.config()
 
     @router.get("/me")
-    async def me(user: CurrentUser) -> UserOut:
+    async def me(user: SignedInUser) -> UserOut:
         return UserOut.of(user)
 
     @router.post("/refresh", status_code=204)

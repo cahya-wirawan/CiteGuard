@@ -234,6 +234,9 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       # The browser reaches the API through the frontend's origin.
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/api/v1/auth/google/callback}
+      # Who gets an account (TDD §8): unset is open in dev mode, approval in prod mode.
+      SIGNUP_MODE: ${SIGNUP_MODE:-}
+      SIGNUP_ALLOWLIST: ${SIGNUP_ALLOWLIST:-}
     volumes:
       - ${PROJECTS_DIR:-./projects}:/data/projects:ro
       - paper_storage:/data/papers # uploaded reference PDFs, read by ingest-worker

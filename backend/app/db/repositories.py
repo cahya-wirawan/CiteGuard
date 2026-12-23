@@ -72,6 +72,24 @@ class UserRepository(Repository[User]):
     async def get_by_external_sub(self, external_sub: str) -> User | None:
         return await self.session.scalar(select(User).where(User.external_sub == external_sub))
 
+    async def list_by_status(self, status: str | None = None) -> Sequence[User]:
+        """Oldest first; every user when `status` is None."""
+        query = select(User).order_by(User.id)
+        if status is not None:
+            query = query.where(User.status == status)
+        return (await self.session.scalars(query)).all()
+
+    async def lock_active_admins(self) -> Sequence[User]:
+        """The active admins, locked until the transaction ends, so that two changes
+        cannot each leave the other admin as the last and then remove them both."""
+        result = await self.session.scalars(
+            select(User)
+            .where(User.role == "admin", User.status == "active")
+            .order_by(User.id)
+            .with_for_update()
+        )
+        return result.all()
+
 
 class ProjectRepository(Repository[Project]):
     model = Project
@@ -208,6 +226,15 @@ class AuditRunRepository(Repository[AuditRun]):
             select(AuditRun).where(AuditRun.project_id == project_id).order_by(AuditRun.id.desc())
         )
         result = await self.session.scalars(query.limit(limit) if limit is not None else query)
+        return result.all()
+
+    async def queued_for_user(self, user_id: uuid.UUID) -> Sequence[AuditRun]:
+        """The runs `user_id` started that no worker has taken yet."""
+        result = await self.session.scalars(
+            select(AuditRun)
+            .where(AuditRun.triggered_by == user_id, AuditRun.status == "QUEUED")
+            .order_by(AuditRun.id)
+        )
         return result.all()
 
     async def mark_running(self, run_id: uuid.UUID, otel_trace_id: str | None = None) -> bool:

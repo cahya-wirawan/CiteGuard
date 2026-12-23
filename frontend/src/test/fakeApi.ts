@@ -10,6 +10,8 @@ export const DEMO: User = {
   email: "researcher@citeguard.local",
   display_name: "Demo Researcher",
   auth_provider: "dev_local",
+  status: "active",
+  role: "user",
 };
 
 export const PASSWORD = "citeguard-demo";
@@ -39,6 +41,8 @@ export interface FakeApi {
   session: "valid" | "expired" | "none";
   refreshWorks: boolean;
   config: AuthConfig;
+  /** The signed-in user, as /auth/me and the dev login return it. */
+  user: User;
   /** Each project's papers, by project ID; uploads add to it as PENDING. */
   papers: Record<string, Paper[]>;
   /** GET /workers: both running unless a test stops one. */
@@ -57,6 +61,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     session: options.session ?? "none",
     refreshWorks: true,
     config: { auth_mode: "dev", login_url: "/api/v1/auth/dev/login" },
+    user: DEMO,
     papers: {},
     workers: { ingest: { running: true }, audit: { running: true } },
     ingest: (citeKey, change) => {
@@ -151,14 +156,14 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
 
   const routes: Record<string, Handler> = {
     "GET /api/v1/auth/config": () => json(200, api.config),
-    "GET /api/v1/auth/me": () => authenticated(() => json(200, DEMO)),
+    "GET /api/v1/auth/me": () => authenticated(() => json(200, api.user)),
     "POST /api/v1/auth/dev/login": (body) => {
       const { email, password } = body as { email: string; password: string };
       if (email.trim().toLowerCase() !== DEMO.email || password !== PASSWORD) {
         return problem(401, "invalid_credentials", "The email or password is wrong.");
       }
       api.session = "valid";
-      return json(200, DEMO);
+      return json(200, api.user);
     },
     "POST /api/v1/auth/dev/register": (body) => {
       const { email } = body as { email: string };

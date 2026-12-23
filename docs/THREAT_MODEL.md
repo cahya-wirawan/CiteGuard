@@ -50,10 +50,10 @@ Out of scope: an operator with shell access to the host, the LiteLLM server and 
 | Someone outside the stack calls an MCP server | No published port, the internal network only, and a bearer token | The hardening check below |
 | A compromised process gains root in its container | Every service runs as a non-root user | The hardening check below |
 | A deployment keeps a development credential | With `ENVIRONMENT=production`, every service that runs CiteGuard code refuses to start | The hardening check below |
-| Anyone registers on a deployment | `AUTH_MODE=dev` is refused with `ENVIRONMENT=production`. `prod` needs Google credentials and a 256-bit JWT secret. | Settings tests; `python -m app.auth.prod_check` (W4-06) |
+| Anyone registers on a deployment | `AUTH_MODE=dev` is refused with `ENVIRONMENT=production`. `prod` needs Google credentials and a 256-bit JWT secret. A new account follows `SIGNUP_MODE`: in `prod` mode it is `pending` until an admin activates it unless the deployment chooses `allowlist` or `open`, and every route but `/auth/me` refuses an account that is not active (W4-11). | Settings tests; `python -m app.auth.prod_check` (W4-06); `test_accounts.py` |
 | A session is stolen or replayed | `HttpOnly`, `SameSite=lax` cookies, `Secure` over HTTPS. The access token lasts 15 minutes. The refresh token is scoped to its route and rotated on use. A refresh token presented twice revokes every session of its user. | Auth tests; `prod_check` checks the OAuth cookie's flags |
 | The thesis or the papers leak through a third party | Only LiteLLM and LangFuse receive content (below). Stored ADK sessions have the retrieved text redacted. | `test_adk_sessions.py` |
-| A user spends the LiteLLM budget | Audits need a login, and claims already verified are answered from the cache without a model call | Not limited further: see the known gaps. Sign-up policy and per-user quotas are designed in TDD §8, "User Management and Usage Limits" (W4-11, planned) |
+| A user spends the LiteLLM budget | Audits need a login by an active account, which in `prod` mode an admin approves by default, and claims already verified are answered from the cache without a model call. An admin can suspend an account, which ends its sessions and fails its queued audits. | No per-user quota yet: see the known gaps. Quotas are designed in TDD §8, "User Management and Usage Limits" (W4-11, planned) |
 
 ## What leaves the stack
 
@@ -117,7 +117,7 @@ These gaps are known. None of them breaks an item of §10.1:
 
 ### Other known gaps
 
-- **No rate limit or quota on audits or uploads.** Any logged-in user can start audits and spend the LiteLLM budget. The cache and the LiteLLM server's own budget are the only brakes. In `prod` mode only Google accounts with a verified email can log in, but there is no allow-list: any such account gets a CiteGuard account on first login. The design that closes this gap (sign-up policy, account approval, per-user quotas) is TDD §8, "User Management and Usage Limits", task W4-11; it is not implemented yet.
+- **No rate limit or quota on audits or uploads.** Any active account can start audits and spend the LiteLLM budget. The cache and the LiteLLM server's own budget are the only brakes. Who gets an active account is controlled since W4-11: in `prod` mode a new account waits for an admin's approval by default (`SIGNUP_MODE`), and an admin can suspend one. Per-user quotas are designed in TDD §8, "User Management and Usage Limits", and not implemented yet.
 - **Five hidden-text techniques pass the visibility check** (above).
 - **Traces hold content.** With LangFuse keys set, prompts and responses reach LangFuse Cloud (above).
 - **Sessions are kept indefinitely.** Nothing prunes `adk_sessions` or old audit runs yet (TDD §6.4, "Retention").

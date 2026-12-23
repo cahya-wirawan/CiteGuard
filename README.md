@@ -231,6 +231,30 @@ W4-06 checks Google login end to end with a real account. It is done once per de
 
    Record the result in the W4-06 issue.
 
+### Managing accounts
+
+`SIGNUP_MODE` decides what a first login (or, in `dev` mode, a registration) makes:
+
+- `open`: an active account at once. This is the default in `dev` mode.
+- `allowlist`: an active account if the email is in `SIGNUP_ALLOWLIST`, a comma-separated list of addresses and `@domain` entries; any other login is refused.
+- `approval`: a pending account, which can only see that it is waiting until an admin activates it. This is the default in `prod` mode.
+
+Accounts that already exist keep their status when the mode changes. Accounts are managed with a command in the API's container (on the host, `uv run python -m app.auth.admin …`):
+
+```bash
+docker compose exec backend-api python -m app.auth.admin list --status pending
+docker compose exec backend-api python -m app.auth.admin activate ada@example.org
+docker compose exec backend-api python -m app.auth.admin suspend ada@example.org
+docker compose exec backend-api python -m app.auth.admin promote ada@example.org
+docker compose exec backend-api python -m app.auth.admin demote ada@example.org
+```
+
+- `activate` approves a pending account or lifts a suspension.
+- `suspend` ends the account's sessions and fails its audits that have not started; a running audit finishes.
+- `promote` makes an active account an admin; `demote` undoes it. The last active admin can be neither demoted nor suspended.
+
+Make the first admin this way after signing in once: under `approval`, `activate` your own account and then `promote` it. Admins have no extra pages yet; the role decides who may use the administration routes planned in TDD §8.
+
 ## Observability
 
 API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry trace per audit, exported to LangFuse by the API, the audit worker and the MCP servers. Without LangFuse keys, every service runs without tracing. The workbench's telemetry drawer shows each claim's agent steps, tokens and cache hits from the progress stream, and links to the trace. Trace context crosses RabbitMQ in the message properties. Spans record token counts, cache hits, retrieval scores and judge retry counts. Evaluation runs attach scores such as `verdict_exact_match` and `quote_groundedness`.
@@ -362,6 +386,7 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `FRONTEND_URL` | Where the browser is sent after Google login (optional; default `http://localhost:5173`) |
 | `API_PROXY_TARGET` | Where the Vite dev server forwards `/api` (optional, host development only; default `http://127.0.0.1:8000`) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Google login in `prod` mode (in Compose the redirect defaults to `http://localhost:5173/api/v1/auth/google/callback`, through the frontend) |
+| `SIGNUP_MODE`, `SIGNUP_ALLOWLIST` | Who gets an account at first login: `open`, `allowlist` (the comma-separated addresses and `@domain`s in `SIGNUP_ALLOWLIST`) or `approval` (optional; default `open` in `dev` mode and `approval` in `prod` mode). See "Managing accounts" |
 | `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASS` | Data services |
 | `POSTGRES_HOST_PORT` | The host port for PostgreSQL (optional; default 15432) |
 | `NEO4J_BOLT_HOST_PORT`, `NEO4J_HOST_PORT` | The host ports for Neo4j's Bolt listener and its browser (optional; defaults 7687 and 7474). With a different Bolt port, set `NEO4J_URI` for host-run processes and enter `bolt://localhost:<port>` in the browser's connection form |

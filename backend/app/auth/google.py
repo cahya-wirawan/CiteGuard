@@ -4,7 +4,10 @@ GET /api/v1/auth/google/login redirects to Google. Authlib keeps the state,
 nonce and PKCE verifier in a signed, 10-minute cookie scoped to the Google
 routes, and on GET /callback checks the state, exchanges the code, and
 verifies the ID token's signature and nonce. Users are created on first login,
-keyed on the Google `sub`; Google must report the email as verified.
+keyed on the Google `sub`; Google must report the email as verified. A new
+account follows the sign-up policy (`app.auth.signup`): pending under
+`SIGNUP_MODE=approval`, and refused with `signup_closed` when `allowlist` does
+not list its email.
 
 The browser is then sent to FRONTEND_URL with the session cookies set, or to
 FRONTEND_URL/login?error=<code> if anything failed. W4-06 verifies it end to end:
@@ -24,6 +27,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from app.api.deps import SessionDep
 from app.auth import sessions
 from app.auth.deps import TokensDep, normalize_email
+from app.auth.signup import SignupClosed, SignupPolicy
 from app.auth.strategies import AuthConfig
 from app.db.models import User
 from app.db.repositories import UserRepository
@@ -49,6 +53,7 @@ class GoogleStrategy:
         self.settings = settings
         self.secret = secret
         self.secure = settings.environment == "production"
+        self.signup = SignupPolicy(settings.signup_policy, settings.signup_allowlist)
         self.oauth = OAuth()
         self.oauth.register(
             "google",
@@ -114,12 +119,17 @@ class GoogleStrategy:
         if await users.get_by_email(email) is not None:
             # Never attach a Google identity to an existing account by email alone.
             raise GoogleLoginFailed("email_in_use")
+        try:
+            status = self.signup.new_account_status(email)
+        except SignupClosed:
+            raise GoogleLoginFailed("signup_closed") from None
         return await users.add(
             User(
                 email=email,
                 display_name=userinfo.get("name"),
                 auth_provider="google",
                 external_sub=subject,
+                status=status,
             )
         )
 

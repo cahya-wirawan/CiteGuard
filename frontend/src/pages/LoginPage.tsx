@@ -19,6 +19,7 @@ const GOOGLE_ERRORS: Record<string, string> = {
   google_login_failed: "Google login did not complete. Please try again.",
   email_not_verified: "Your Google account's email address is not verified.",
   email_in_use: "This email address already belongs to another CiteGuard account.",
+  signup_closed: "This site does not accept new accounts for this email address.",
 };
 
 export function AuthLayout({ title, children }: { title?: string; children: ReactNode }) {

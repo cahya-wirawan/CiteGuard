@@ -165,3 +165,36 @@ def test_every_problem_is_reported_at_once(clean_env: pytest.MonkeyPatch) -> Non
         Settings()
     assert "AUTH_MODE=dev is refused" in str(error.value)
     assert "DATABASE_URL set explicitly" in str(error.value)
+
+
+# --- the sign-up policy (TDD §8, "Accounts"; W4-11) ---------------------------
+
+
+def test_signup_defaults_to_open_in_dev_and_approval_in_prod(clean_env: pytest.MonkeyPatch) -> None:
+    assert Settings().signup_policy == "open"
+    google(clean_env)
+    assert Settings().signup_policy == "approval"
+    clean_env.setenv("SIGNUP_MODE", "")  # Compose passes an unset variable as ""
+    assert Settings().signup_policy == "approval"
+    clean_env.setenv("SIGNUP_MODE", "open")
+    assert Settings().signup_policy == "open"
+
+
+def test_the_allowlist_is_comma_separated(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("SIGNUP_MODE", "allowlist")
+    clean_env.setenv("SIGNUP_ALLOWLIST", " ada@example.org, @uni.example ,")
+    settings = Settings()
+    assert settings.signup_policy == "allowlist"
+    assert settings.signup_allowlist == ["ada@example.org", "@uni.example"]
+
+
+def test_an_empty_allowlist_is_refused(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("SIGNUP_MODE", "allowlist")
+    with pytest.raises(ValidationError, match="SIGNUP_MODE=allowlist needs SIGNUP_ALLOWLIST"):
+        Settings()
+
+
+def test_an_unknown_signup_mode_is_refused(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("SIGNUP_MODE", "invite")
+    with pytest.raises(ValidationError):
+        Settings()

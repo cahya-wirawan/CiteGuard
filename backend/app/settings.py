@@ -90,6 +90,16 @@ class Settings(BaseSettings):
     google_client_id: OptionalStr = None
     google_client_secret: OptionalSecret = None
     google_redirect_uri: OptionalStr = None
+    # Who gets an account at first login or registration (TDD §8, "Accounts:
+    # status, role and sign-up policy"): `open` (active at once), `allowlist`
+    # (active if the email matches SIGNUP_ALLOWLIST, otherwise refused) or
+    # `approval` (pending until an admin activates it). Unset: `open` in dev
+    # mode, `approval` in prod mode. Existing accounts keep their status.
+    signup_mode: Annotated[
+        Literal["open", "allowlist", "approval"] | None, BeforeValidator(_empty_is_none)
+    ] = None
+    # Addresses and `@domain` entries for SIGNUP_MODE=allowlist, comma-separated.
+    signup_allowlist: CommaSeparated = []
 
     @model_validator(mode="after")
     def fail_closed(self) -> "Settings":
@@ -129,6 +139,11 @@ class Settings(BaseSettings):
                 "ACADEMIC_MCP_TOKEN": _secret(self.academic_mcp_token),
             },
         )
+        if self.signup_policy == "allowlist" and not self.signup_allowlist:
+            problems.append(
+                "SIGNUP_MODE=allowlist needs SIGNUP_ALLOWLIST: an empty list would "
+                "refuse every new account"
+            )
         if "*" in self.cors_origins:
             problems.append(
                 "CORS_ORIGINS must list origins explicitly: browsers reject '*' "
@@ -137,6 +152,13 @@ class Settings(BaseSettings):
         if problems:
             raise ValueError("; ".join(problems))
         return self
+
+    @property
+    def signup_policy(self) -> Literal["open", "allowlist", "approval"]:
+        """SIGNUP_MODE, or its default for the auth mode."""
+        if self.signup_mode is not None:
+            return self.signup_mode
+        return "open" if self.auth_mode == "dev" else "approval"
 
     @property
     def paper_max_bytes(self) -> int:

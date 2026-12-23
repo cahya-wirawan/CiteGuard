@@ -55,6 +55,9 @@ export interface User {
   email: string;
   display_name: string | null;
   auth_provider: "dev_local" | "google";
+  /** Only an active account may use the API beyond /auth/me (TDD §8, W4-11). */
+  status: "pending" | "active" | "suspended";
+  role: "user" | "admin";
 }
 
 export interface AuthConfig {
