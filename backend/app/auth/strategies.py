@@ -8,7 +8,7 @@ from typing import Literal, Protocol
 from fastapi import APIRouter, FastAPI
 from pydantic import BaseModel, Field
 
-from app.db.models import User
+from app.db.models import User, UserRole, UserStatus
 from app.settings import Settings
 
 
@@ -17,6 +17,8 @@ class UserOut(BaseModel):
     email: str
     display_name: str | None
     auth_provider: Literal["dev_local", "google"]
+    status: UserStatus
+    role: UserRole
 
     @classmethod
     def of(cls, user: User) -> "UserOut":
@@ -25,6 +27,8 @@ class UserOut(BaseModel):
             email=user.email,
             display_name=user.display_name,
             auth_provider=user.auth_provider,  # type: ignore[arg-type]
+            status=user.status,  # type: ignore[arg-type]
+            role=user.role,  # type: ignore[arg-type]
         )
 
 

@@ -151,6 +151,40 @@ test("prod mode offers Google login instead of a password form", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("email address is not verified");
 });
 
+test("a pending account sees that it waits for approval, and can log out", async () => {
+  const fake = installFakeApi({ session: "valid" });
+  fake.user = { ...DEMO, status: "pending" };
+  const user = renderApp("/projects");
+
+  expect(await screen.findByRole("heading", { name: "Waiting for approval" })).toBeInTheDocument();
+  expect(screen.getByText(`Signed in as ${DEMO.email}`)).toBeInTheDocument();
+  expect(fake.calls).not.toContain("GET /api/v1/projects");
+
+  await user.click(screen.getByRole("button", { name: "Log out" }));
+  expect(await screen.findByRole("heading", { name: "Log in" })).toBeInTheDocument();
+});
+
+test("a suspended account is told so instead of seeing its projects", async () => {
+  const fake = installFakeApi({ session: "valid" });
+  fake.user = { ...DEMO, status: "suspended" };
+
+  renderApp("/projects");
+
+  expect(await screen.findByRole("heading", { name: "Account suspended" })).toBeInTheDocument();
+  expect(fake.calls).not.toContain("GET /api/v1/projects");
+});
+
+test("a Google login refused by the sign-up policy says so", async () => {
+  const fake = installFakeApi({ session: "none" });
+  fake.config = { auth_mode: "prod", login_url: "/api/v1/auth/google/login" };
+
+  renderApp("/login?error=signup_closed");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This site does not accept new accounts for this email address.",
+  );
+});
+
 test("registering creates an account and opens the welcome page", async () => {
   const fake = installFakeApi({ session: "none" });
   const user = renderApp("/register");

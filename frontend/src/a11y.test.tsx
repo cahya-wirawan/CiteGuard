@@ -137,6 +137,19 @@ describe.each(["light", "dark"] as const)("in the %s theme", (theme) => {
   });
 });
 
+test.each(["light", "dark"] as const)(
+  "the waiting-for-approval page has no serious violation (%s)",
+  async (theme) => {
+    setTheme(theme);
+    const fake = world();
+    fake.user = { ...fake.user, status: "pending" };
+    renderAt("/projects");
+    await screen.findByRole("heading", { name: "Waiting for approval" });
+    expect(await seriousViolations()).toEqual([]);
+    setTheme("system");
+  },
+);
+
 test("a 503 from the graph is an alert with a way to try again", async () => {
   const fake = world();
   fake.on(`GET ${P}/graph`, () => problem(503, "graph_unavailable", "Neo4j is down."));

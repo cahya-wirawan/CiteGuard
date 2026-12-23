@@ -1,5 +1,5 @@
-"""Who is calling: `CurrentUser` for routes that need a logged-in user, and
-`OwnedProject` for routes under /projects/{project_id}."""
+"""Who is calling: `CurrentUser` for routes that need a logged-in user with an
+active account, and `OwnedProject` for routes under /projects/{project_id}."""
 
 import re
 import uuid
@@ -24,8 +24,10 @@ def get_tokens(request: Request) -> TokenService:
 TokensDep = Annotated[TokenService, Depends(get_tokens)]
 
 
-async def get_current_user(request: Request, db: SessionDep, tokens: TokensDep) -> User:
-    """401 `access_token_expired` tells the frontend to call POST /auth/refresh;
+async def get_signed_in_user(request: Request, db: SessionDep, tokens: TokensDep) -> User:
+    """The user of the session, whatever their account's status.
+
+    401 `access_token_expired` tells the frontend to call POST /auth/refresh;
     401 `not_authenticated` tells it to show the login page."""
     token = request.cookies.get(ACCESS_COOKIE)
     if not token:
@@ -39,6 +41,25 @@ async def get_current_user(request: Request, db: SessionDep, tokens: TokensDep) 
     user = await UserRepository(db).get(user_id)
     if user is None:
         raise ApiError(401, "not_authenticated", "Log in to continue.")
+    return user
+
+
+SignedInUser = Annotated[User, Depends(get_signed_in_user)]
+"""Only for GET /auth/me, so that a pending or suspended user learns why the
+rest of the API refuses them (TDD §8, W4-11)."""
+
+INACTIVE = {
+    "pending": ("account_pending", "Your account is waiting for an administrator's approval."),
+    "suspended": ("account_suspended", "Your account is suspended."),
+}
+
+
+async def get_current_user(user: SignedInUser) -> User:
+    """The user of the session, if their account is active: 403 `account_pending`
+    or `account_suspended` otherwise."""
+    if user.status != "active":
+        code, detail = INACTIVE[user.status]
+        raise ApiError(403, code, detail)
     return user
 
 

@@ -9,7 +9,15 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 
 - Upload a whole LaTeX project as a `.zip` (W4-01). Under **Audit a chapter**, **Upload or paste a chapter** has a third choice, **Upload a project**, for a thesis split over several files with `\input`, for example Overleaf's **Download → Source**. The new `POST /projects/{id}/files/archive` keeps the project's `.tex`, `.md` and `.bib` files with their folders as one upload version and leaves out figures and other files. A text file it cannot keep (not UTF-8, empty, over 5 MB, an unsafe path) is listed with the reason. The audit form then selects the first chapter inside a folder and the project's `.bib`. Each chapter file is audited on its own, as before, because an audit does not follow `\input`. Archives are limited to 50 MB, 5,000 entries and 500 text files.
+- Account status, roles and a sign-up policy (W4-11; TDD §8, "Accounts").
+  - Accounts are `active`, `pending` or `suspended`, and `user` or `admin`. Only an active account can use CiteGuard. A pending or suspended one sees a page that says so, with a way to log out. The API answers `403 account_pending` or `account_suspended`, and `/auth/me` reports `status` and `role`.
+  - `SIGNUP_MODE` decides what a first login or registration makes: `open`, `allowlist` (with `SIGNUP_ALLOWLIST`) or `approval`. A refused login shows "This site does not accept new accounts for this email address."
+  - Admins manage accounts with `python -m app.auth.admin list | activate | suspend | promote | demote`. Suspending an account ends its sessions and fails its audits that have not started. The last active admin cannot be demoted or suspended.
 - A typeset version of the architecture diagram (W4-09): `docs/figures/architecture.pdf`, drawn with TikZ from `docs/figures/architecture.tex` and linked from the README's **Architecture** section. It shows the same services and connections as the README's Mermaid diagram, grouped by tier, with a marker on each service that sends OpenTelemetry traces in place of the dotted trace arrows. Both diagrams also show where `latex-mcp` and `academic-search-mcp` get their data (the thesis files, mounted read-only, and the external OpenAlex, Semantic Scholar and arXiv APIs), so it is clear that only `corpus-rag-mcp` uses the databases.
+
+### Changed
+
+- **New accounts in `prod` mode wait for approval** (W4-11). A Google account that logs in for the first time now gets a pending account. It can only see that it waits for approval, until an admin runs `python -m app.auth.admin activate <email>`. Existing accounts stay active (migration `0012`). Set `SIGNUP_MODE=open` to keep the old behaviour, or `allowlist` to admit only the addresses and `@domain`s in `SIGNUP_ALLOWLIST`. Before upgrading a deployment, plan who will be its first admin: README, "Managing accounts".
 
 ## [0.2.0] - 2026-12-09
 

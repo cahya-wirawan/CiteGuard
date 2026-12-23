@@ -39,6 +39,9 @@ TEXT_SEARCH_CONFIG = "english"
 # from them, so code typed with these aliases cannot write a value the
 # database rejects.
 AuthProvider = Literal["dev_local", "google"]
+# A user's account (migration 0012, TDD §8): only `active` users may use the API.
+UserStatus = Literal["pending", "active", "suspended"]
+UserRole = Literal["user", "admin"]
 ContentType = Literal["tex", "md", "bib"]
 IngestStatus = Literal["PENDING", "INDEXED", "FAILED"]
 # A paper's knowledge graph, built after it is INDEXED (migration 0011).
@@ -67,6 +70,8 @@ class User(UUIDv7TimestampMixin, Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint(_one_of("auth_provider", AuthProvider), name="auth_provider"),
+        CheckConstraint(_one_of("status", UserStatus), name="status"),
+        CheckConstraint(_one_of("role", UserRole), name="role"),
     )
 
     email: Mapped[str] = mapped_column(Text, unique=True)
@@ -76,6 +81,10 @@ class User(UUIDv7TimestampMixin, Base):
     external_sub: Mapped[str | None] = mapped_column(Text, unique=True)
     # Argon2id hash. Empty for Google users.
     password_hash: Mapped[str | None] = mapped_column(Text)
+    # `pending` until an admin activates an account made under SIGNUP_MODE=approval;
+    # `suspended` by an admin. `admin` may run the administration commands.
+    status: Mapped[str] = mapped_column(Text, server_default=text("'active'"))
+    role: Mapped[str] = mapped_column(Text, server_default=text("'user'"))
 
 
 class Project(UUIDv7TimestampMixin, Base):

@@ -2,11 +2,12 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense, useState } from "react";
 import { Link, Navigate, Route, Routes } from "react-router";
 
-import { RequireAuth, useCurrentUser } from "@/auth/session";
+import { useCurrentUser } from "@/auth/session";
 import { PageTitle } from "@/components/AppShell";
 import { LoadingState } from "@/components/states";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ApiError } from "@/lib/api";
+import { RequireAccount } from "@/pages/AccountStatusPage";
 import { LandingPage } from "@/pages/LandingPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { ProjectPage } from "@/pages/ProjectPage";
@@ -60,65 +61,65 @@ export function AppRoutes() {
       <Route
         path="/welcome"
         element={
-          <RequireAuth>
+          <RequireAccount>
             <WelcomePage />
-          </RequireAuth>
+          </RequireAccount>
         }
       />
       <Route
         path="/projects"
         element={
-          <RequireAuth>
+          <RequireAccount>
             <ProjectsPage />
-          </RequireAuth>
+          </RequireAccount>
         }
       />
       <Route
         path="/projects/:projectId"
         element={
-          <RequireAuth>
+          <RequireAccount>
             <ProjectPage />
-          </RequireAuth>
+          </RequireAccount>
         }
       />
       <Route
         path="/projects/:projectId/corpus"
         element={
-          <RequireAuth>
+          <RequireAccount>
             <Suspense fallback={pageFallback}>
               <CorpusPage />
             </Suspense>
-          </RequireAuth>
+          </RequireAccount>
         }
       />
       <Route
         path="/projects/:projectId/audits/:runId"
         element={
-          <RequireAuth>
+          <RequireAccount>
             <Suspense fallback={pageFallback}>
               <AuditRunPage />
             </Suspense>
-          </RequireAuth>
+          </RequireAccount>
         }
       />
       <Route
         path="/projects/:projectId/graph"
         element={
-          <RequireAuth>
+          <RequireAccount>
             <Suspense fallback={pageFallback}>
               <ProjectGraphPage />
             </Suspense>
-          </RequireAuth>
+          </RequireAccount>
         }
       />
       <Route
         path="/benchmarks"
         element={
-          <RequireAuth>
+          <RequireAccount>
             <Suspense fallback={pageFallback}>
               <BenchmarksPage />
             </Suspense>
-          </RequireAuth>
+          </RequireAccount>
         }
       />
       {RecordedGraphPage && (

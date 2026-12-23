@@ -1,6 +1,7 @@
 """Application factory. `app.main` builds the application from the environment;
 tests call `create_app` with their own settings."""
 
+import logging
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -35,6 +36,8 @@ from app.settings import Settings
 from app.tracing import Tracing
 
 API_PREFIX = "/api/v1"
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
@@ -84,6 +87,10 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     secret = settings.jwt_secret_value or secrets.token_urlsafe(32)
     api.state.tokens = TokenService(secret)
     strategy = build_strategy(settings, secret)
+    if settings.environment == "production" and settings.signup_policy == "open":
+        # Allowed, since an open deployment is sometimes intended (a demo), but
+        # anyone who can log in then spends the model budget (TDD §8).
+        logger.warning("SIGNUP_MODE=open in production: every new account is active at once")
     install_error_handlers(api)
     strategy.install(api)
     # The largest body any route takes is a paper upload.

@@ -1,6 +1,9 @@
 """AUTH_MODE=dev: local email and password accounts, hashed with Argon2id.
 
 POST /api/v1/auth/dev/register and /login. Both start a cookie session.
+Registration follows the sign-up policy (`app.auth.signup`): under
+`SIGNUP_MODE=approval` the new account is pending, and an email that
+`allowlist` does not list is refused with 403 `signup_closed`.
 The settings refuse this mode when ENVIRONMENT=production.
 """
 
@@ -13,6 +16,7 @@ from app.api.errors import ApiError
 from app.auth import sessions
 from app.auth.deps import Email, TokensDep
 from app.auth.passwords import hash_password, needs_rehash, verify_password
+from app.auth.signup import SignupClosed, SignupPolicy
 from app.auth.strategies import AuthConfig, UserOut
 from app.db.models import User
 from app.db.repositories import UserRepository
@@ -36,6 +40,7 @@ class Credentials(BaseModel):
 class DevPasswordStrategy:
     def __init__(self, settings: Settings) -> None:
         self.secure = settings.environment == "production"
+        self.signup = SignupPolicy(settings.signup_policy, settings.signup_allowlist)
 
     def config(self) -> AuthConfig:
         return AuthConfig(auth_mode="dev", login_url="/api/v1/auth/dev/login")
@@ -50,6 +55,14 @@ class DevPasswordStrategy:
         async def register(
             body: Registration, response: Response, db: SessionDep, tokens: TokensDep
         ) -> UserOut:
+            # Before the duplicate check, so that a closed sign-up does not tell
+            # which addresses have accounts.
+            try:
+                status = self.signup.new_account_status(body.email)
+            except SignupClosed:
+                raise ApiError(
+                    403, "signup_closed", "This email address may not create an account."
+                ) from None
             users = UserRepository(db)
             if await users.get_by_email(body.email) is not None:
                 raise ApiError(409, "duplicate_email", "This email is already registered.")
@@ -60,6 +73,7 @@ class DevPasswordStrategy:
                         display_name=body.display_name,
                         auth_provider="dev_local",
                         password_hash=hash_password(body.password),
+                        status=status,
                     )
                 )
             except IntegrityError:  # registered concurrently
