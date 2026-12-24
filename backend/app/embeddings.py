@@ -19,6 +19,8 @@ from typing import Protocol
 import httpx
 
 from app.db.models import EMBEDDING_DIMENSIONS
+from app.llm import token_counts
+from app.usage import tokens
 
 BATCH_SIZE = 32
 TIMEOUT_SECONDS = 120.0
@@ -83,10 +85,12 @@ class LiteLlmEmbedder:
             # The body may echo the request; only the status is reported.
             raise EmbeddingError(f"embedding request answered HTTP {response.status_code}")
         try:
-            data = sorted(response.json()["data"], key=lambda item: int(item["index"]))
+            answer = response.json()
+            data = sorted(answer["data"], key=lambda item: int(item["index"]))
             vectors = [[float(value) for value in item["embedding"]] for item in data]
         except (ValueError, KeyError, TypeError) as error:
             raise EmbeddingError("the embedding response has an unexpected shape") from error
+        tokens.record("embedding", token_counts(answer)[0], 0)
         if len(vectors) != len(texts):
             raise EmbeddingError(f"{len(vectors)} embeddings returned for {len(texts)} texts")
         for vector in vectors:

@@ -22,6 +22,9 @@ from typing import Any
 
 import httpx
 
+from app.db.models import ModelTier
+from app.usage import tokens
+
 logger = logging.getLogger(__name__)
 
 TIMEOUT_SECONDS = 300.0
@@ -32,6 +35,20 @@ RETRY_DELAYS: tuple[float, ...] = (2.0, 8.0, 30.0)
 RETRY_WINDOW_SECONDS = 150.0
 # The longest pause a 429's Retry-After may ask for.
 MAX_RETRY_AFTER_SECONDS = 60.0
+
+
+def token_counts(answer: object) -> tuple[int, int]:
+    """The prompt and completion tokens of an OpenAI-style response's `usage`;
+    zero for what it does not report."""
+    usage = answer.get("usage") if isinstance(answer, dict) else None
+    if not isinstance(usage, dict):
+        return 0, 0
+
+    def count(key: str) -> int:
+        value = usage.get(key)
+        return value if isinstance(value, int) and value > 0 else 0
+
+    return count("prompt_tokens"), count("completion_tokens")
 
 
 class ChatError(Exception):
@@ -66,9 +83,13 @@ class LiteLlmChat:
         model: str,
         client: httpx.AsyncClient | None = None,
         retry_delays: Sequence[float] = RETRY_DELAYS,
+        tier: ModelTier = "fast",
     ) -> None:
+        """`tier` is the configuration tier `model` was read from; each answered
+        call's tokens are counted under it (`app.usage.tokens`)."""
         self.url = f"{base_url.rstrip('/')}/chat/completions"
         self.model = model
+        self.tier: ModelTier = tier
         self._headers = {"Authorization": f"Bearer {api_key}"}
         self._own_client = client is None
         self._client = client or httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
@@ -117,9 +138,13 @@ class LiteLlmChat:
                 raise _Transient(message, _retry_after(response))
             raise ChatError(message)
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            answer = response.json()
+            content = answer["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError) as error:
             raise ChatError("the completion response has an unexpected shape") from error
+        # Counted even when the answer is unusable: the tokens were spent.
+        prompt, completion = token_counts(answer)
+        tokens.record(self.tier, prompt, completion)
         if not isinstance(content, str) or not content:
             raise _Transient("the completion response has no text")
         return content

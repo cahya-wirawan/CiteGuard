@@ -483,6 +483,7 @@ erDiagram
     USERS ||--o{ REFRESH_TOKENS : holds
     PLANS ||--o{ USERS : limits
     USERS ||--o{ USAGE_COUNTERS : counts
+    USERS ||--o{ USAGE_EVENTS : spends
     PROJECTS ||--o{ THESIS_FILES : contains
     PROJECTS ||--o{ PAPERS : indexes
     PROJECTS ||--o{ AUDIT_RUNS : triggers
@@ -525,6 +526,20 @@ erDiagram
         text metric "claims | papers | lookups"
         text period "YYYY-MM, or YYYY-MM-DD for lookups (UTC)"
         int used
+        timestamptz created_at
+    }
+
+    USAGE_EVENTS {
+        uuid id PK "DEFAULT uuidv7()"
+        uuid user_id FK "the project's owner (0014)"
+        uuid project_id FK "SET NULL on delete"
+        uuid audit_run_id FK "SET NULL on delete"
+        uuid paper_id FK "SET NULL on delete"
+        text kind "extraction | claim | ingest_embedding | graph_extraction"
+        text tier "fast | strong | embedding"
+        int calls
+        int prompt_tokens
+        int completion_tokens
         timestamptz created_at
     }
 
@@ -715,7 +730,7 @@ class UUIDv7TimestampMixin:
 
 ### 6.3 Alembic Migration Strategy
 * **Async Environment:** `backend/alembic/env.py` uses `async_engine_from_config` with `postgresql+asyncpg://`. It reads `DATABASE_URL` and, on the host, falls back to the development database on `127.0.0.1:15432`.
-* **Bootstrap Migration (`0001_init_extensions.py`):** Enables `CREATE EXTENSION IF NOT EXISTS vector;` and verifies PostgreSQL 18 `uuidv7()` availability. It also creates the `adk_sessions` and `lightrag` schemas and the `citeguard_lightrag` role (see Schema Separation). The tables and indexes follow in `0002_core_tables.py`, and `refresh_tokens` (§8) in `0003_refresh_tokens.py`; later tables and columns come in their own migrations (`0004_audit_events`, `0005_audit_run_request`, `0006_extraction_cache`, `0007_patch_reviewed_at`, `0008_author_memory_suppressions`, …, `0012_user_status_role`, `0013_plans_and_usage`).
+* **Bootstrap Migration (`0001_init_extensions.py`):** Enables `CREATE EXTENSION IF NOT EXISTS vector;` and verifies PostgreSQL 18 `uuidv7()` availability. It also creates the `adk_sessions` and `lightrag` schemas and the `citeguard_lightrag` role (see Schema Separation). The tables and indexes follow in `0002_core_tables.py`, and `refresh_tokens` (§8) in `0003_refresh_tokens.py`; later tables and columns come in their own migrations (`0004_audit_events`, `0005_audit_run_request`, `0006_extraction_cache`, `0007_patch_reviewed_at`, `0008_author_memory_suppressions`, …, `0012_user_status_role`, `0013_plans_and_usage`, `0014_usage_events`).
 * **Index Definitions:** Creates `HNSW` cosine-similarity indexes (`vector_cosine_ops`) on `paper_chunks.embedding` and `author_memories.embedding`, a `GIN` index on the generated column `paper_chunks.content_tsv`, and a unique composite index on `verified_claim_cache(project_id, claim_fingerprint)`.
 * **Schema Separation:** Application tables live in the `public` schema, ADK `DatabaseSessionService` tables in `adk_sessions`, and LightRAG KV/vector tables in `lightrag`, preventing Alembic autogenerate drift. Neither library has a schema option, so separation is done through the connection `search_path`: `DatabaseSessionService(db_url, connect_args={"server_settings": {"search_path": "adk_sessions"}})` (extra keyword arguments are passed to `create_async_engine`), and LightRAG connects as a dedicated PostgreSQL role whose default path is set once with `ALTER ROLE citeguard_lightrag SET search_path = lightrag, public` (`public` stays on the path so the `vector` type resolves). The bootstrap migration creates both schemas and that role, and `alembic/env.py` sets `include_schemas=False` so autogenerate only inspects `public`. The role's password comes from `LIGHTRAG_DB_PASSWORD`; the migration falls back to the development password of the compose file and refuses to do so when `ENVIRONMENT=production`. A PostgreSQL role belongs to the server, not to one database, so the migration reuses an existing role, and the downgrade keeps the role when another database on the server still depends on it. The role gets `USAGE` and `CREATE` on `lightrag` and `USAGE` on `public`, and no privilege on any application table.
 * **Constraints beyond the diagram:** The diagram in §6.1 lists columns only. The migration adds: `created_at` on every table (from `UUIDv7TimestampMixin`); `CHECK` constraints for every enumerated text column; `ON DELETE CASCADE` from a project to everything it owns, and from a parent row to its children; uniqueness of `(project_id, relative_path)` in `thesis_files`, `(project_id, cite_key)` in `papers` and `(paper_id, chunk_index)` in `paper_chunks`; and the grounding rule of §3.3 as a `CHECK` on `claim_audits` (only `NOT_FOUND` may have no `exact_source_quote`). Both `embedding` columns are `NOT NULL`. `content_tsv` uses the `english` text search configuration, so queries must use it too.
@@ -761,7 +776,7 @@ FastAPI exposes versioned JSON endpoints under `/api/v1` and a live SSE stream f
 | `GET /api/v1/health` | Liveness: the process is up and reports its version. Touches no other service. | Public |
 | `GET /api/v1/health/ready` | Readiness: `200` when the database and RabbitMQ each answer within 3 seconds, `503` otherwise, with `checks: {database, rabbitmq}`. The failure reason is logged, never returned. | Public |
 | `GET /api/v1/usage` | The caller's plan and each limit (§8, W4-11, `app/api/usage.py`): `{plan, claims, papers, lookups: {limit, used, period, resets_at}, projects, concurrent_audits: {limit, used}, max_papers_per_project}`, `limit` null for none. The projects page shows it as the usage panel. | Authenticated |
-| `GET /api/v1/admin/users`, `PATCH /admin/users/{id}`, `GET`/`POST /admin/plans`, `PATCH /admin/plans/{id}` | The administration routes (§8, "Routes", W4-11, `app/api/admin.py`): accounts with their usage, a change of status, role or plan, and the plans. `404` for anyone but an active admin. | Admin |
+| `GET /api/v1/admin/users`, `PATCH /admin/users/{id}`, `GET`/`POST /admin/plans`, `PATCH /admin/plans/{id}`, `GET /admin/usage` | The administration routes (§8, "Routes", W4-11, `app/api/admin.py`): accounts with their usage, a change of status, role or plan, the plans, and a month's usage with the model tokens. `404` for anyone but an active admin. | Admin |
 | `GET /api/v1/workers` | Whether the workers run (W4-01): `{ingest: {running}, audit: {running}}`, true when the command queue (`q.ingest.paper`, `q.audit.chapter`) has a consumer, read with a passive queue declare (`Broker.consumers`). Neither the number of workers nor the queue lengths are returned, because they would tell one user about the others' activity. `503 broker_unavailable` when RabbitMQ does not answer within 3 seconds. The ingest worker also consumes `q.graph.paper`, so `ingest` covers the graph too. The corpus view asks while a paper or its graph is `PENDING`, and the project page and the workbench while a run is `QUEUED` or `RUNNING`, every 10 seconds. Without a worker they say the work is waiting for one, instead of showing it in progress. | Authenticated |
 | `GET /api/v1/auth/config` | Returns the active auth mode (`dev` or `prod`) and its `login_url` (a POST target in dev mode, a browser redirect in prod mode) so the frontend renders the appropriate login UI. | Public |
 | `GET /api/v1/auth/me` | Returns the logged-in user (`id`, `email`, `display_name`, `auth_provider`, `status`, `role`), whatever the account's status, so that a pending or suspended user learns why every other route answers `403` (§8, "Accounts"). | Authenticated |
@@ -841,7 +856,7 @@ Authorization is enforced on every FastAPI dependency (`require_project_owner`) 
 
 ### User Management and Usage Limits (W4-11; accounts and limits implemented, the rest planned)
 
-**Status.** Implemented: "Accounts" below (status, role, the sign-up policy and `python -m app.auth.admin`), its two variables and the frontend's account pages; plans and limits, the usage counters, every check in "Where each limit is checked", `GET /usage`, the usage panel and the admin commands for plans; the administration routes for accounts and plans and the `/admin` page. Planned: `usage_events` (the token record), `GET /admin/usage`, which needs it, and the LiteLLM backstop. As each part is implemented, its routes move into the table of §7.1, its tables into §6.1 and its variables into §11.3, `.env.example` and the README.
+**Status.** Implemented: "Accounts" below (status, role, the sign-up policy and `python -m app.auth.admin`), its two variables and the frontend's account pages; plans and limits, the usage counters, every check in "Where each limit is checked", `GET /usage`, the usage panel and the admin commands for plans; the administration routes for accounts and plans and the `/admin` page; `usage_events` (the token record) and `GET /admin/usage` with the page's usage section. Planned: the LiteLLM backstop. As each part is implemented, its routes move into the table of §7.1, its tables into §6.1 and its variables into §11.3, `.env.example` and the README.
 
 **The gap it closes.** In prod mode any Google account with a verified email gets an account on first login, and nothing limits what an account spends. Every audit and every paper ingestion calls the group's LiteLLM server, so anyone who can sign in can spend its budget (`docs/THREAT_MODEL.md`, "A user spends the LiteLLM budget"). This section adds three things: who may use a deployment, how much each user may use it, and who administers both.
 
@@ -903,7 +918,9 @@ Paper size is already capped by `PAPER_MAX_MB`, and an upload's by the archive l
 Two tables, in `public`:
 
 * **`usage_counters`**, the enforced numbers: unique `(user_id, metric, period)` (the row also has the UUID v7 `id` every table has), `used` integer. `metric` is `claims`, `papers` or `lookups`; `period` is `YYYY-MM` for monthly metrics and `YYYY-MM-DD` for daily ones, in UTC. A new period is a new row, so nothing has to be reset by a scheduled job. Every check-and-increment runs in one transaction that locks the row (`INSERT … ON CONFLICT DO NOTHING`, then `SELECT … FOR UPDATE`), so two requests cannot both take the last unit.
-* **`usage_events`** (planned), the record for operators, never read for enforcement: user, project, the audit run or paper, `kind` (`extraction`, `claim`, `ingest_embedding`, `graph_extraction`), model tier, prompt and completion tokens, time. The audit worker already sums tokens per workflow step (`app/audit/steps.py`); ingestion's calls go through `app/llm.py` and `app/embeddings.py`, which do not read the responses' `usage` yet and will have to. Tokens are attributed to the project's owner.
+* **`usage_events`**, the record for operators, never read for enforcement: user, project, the audit run or paper, `kind` (`extraction`, `claim`, `ingest_embedding`, `graph_extraction`), model tier, the number of calls, prompt and completion tokens, time. Tokens are attributed to the project's owner.
+
+  **As implemented (W4-11, migration `0014`):** one row per audit run or paper message, kind and tier, written when the work ends, also when it fails, since the tokens were spent. `app/usage/tokens.py` keeps a `Meter` per piece of work as a context variable (`UsageLog.recording`); the audit worker records each run (`ChapterAuditor(usage=UsageLog(...))`) and the ingest worker each paper's chunks (`ingest_embedding`) and graph (`graph_extraction`), each attempt of a redelivered message on its own. The audit's agents are counted by `TokenMeterPlugin` (`app/audit/tokens.py`), an ADK plugin on both runners that reads each model response's `usage_metadata`: `claim_extractor` as `extraction`, the others as `claim`, under the tier of the model object the agent was built with. `LiteLlmChat` and `LiteLlmEmbedder` count their responses' `usage`, also for an answer they cannot use. LightRAG calls its model functions from worker tasks it starts once, which keep the context of the paper that started them, so `LightRagIndex` makes the meter of the insert in progress current around each call itself; a workspace's inserts are serialised, so the attribution is exact. Not counted: the model calls of the MCP servers (the query embedding and LightRAG's keyword extraction in `corpus-rag-mcp`), which run in another process, and anything outside the workers (the benchmark runners and `python -m app.audit` pass no `UsageLog`). A worker killed mid-run writes nothing for that run. Tests in `backend/tests/test_usage_tokens.py`, `test_audit_one.py` (the plugin through the real workflow) and `test_audit_worker.py`.
 
 The admin view shows both; LangFuse is not used for this, because its export is filtered to save quota (§10.2) and would undercount, and because it would put user identities into an external service.
 
@@ -930,7 +947,7 @@ The admin view shows both; LangFuse is not used for this, because its export is 
 | `GET /api/v1/admin/users?status=&limit=&offset=` | Users with status, role, plan, sign-up time and this period's usage (`{claims, papers, lookups}`: this month, and today for lookups), newest first; `limit` 1 to 500, default 100, and `total` for the pages. **Implemented** (`app/api/admin.py`). | Admin |
 | `PATCH /api/v1/admin/users/{id}` | `{status?, role?, plan?}`; `status` is `active` or `suspended` (`pending` is only made by sign-up). Applied in that order, so one request can activate an account and make it an admin. `409 own_account`, `last_admin` or `account_not_active` (promoting an account that is not active), `422 unknown_plan`. **Implemented.** | Admin |
 | `GET /api/v1/admin/plans`, `POST`, `PATCH /{id}` | Read, create and change plans, each with the number of `users` on it. `PATCH` changes only the fields sent; a limit sent as `null` is removed, and a new `name` renames the plan on its users (`ON UPDATE CASCADE`). `409 plan_exists`. There is no `DELETE`: a plan that users are on cannot be deleted, and an unused one does no harm. **Implemented.** | Admin |
-| `GET /api/v1/admin/usage?period=` | Per-user counters and summed tokens by kind and tier for one period. Planned with `usage_events`. | Admin |
+| `GET /api/v1/admin/usage?period=YYYY-MM` | For one month (UTC, default the current one): each account that used something, with its counted claims and papers, its lookups summed over the month's days, and its tokens by kind and tier from `usage_events`; most tokens first. **Implemented.** | Admin |
 
 Admins see accounts and usage, never another user's projects, files, papers or reports: `OwnedProject` stays the only way into a project, for admins as well.
 
@@ -940,6 +957,7 @@ Admins see accounts and usage, never another user's projects, files, papers or r
 * **Implemented:** "Waiting for approval" and "Account suspended" pages (`src/pages/AccountStatusPage.tsx`). `RequireAccount` wraps every logged-in route: after `RequireAuth` it shows the page for a user whose `status` is not `active`, with a way to log out, and the app makes no other API call. The login page explains `?error=signup_closed`.
 * **Implemented:** `quota_exceeded`, `audit_in_progress`, `project_limit` and `project_paper_limit` are shown where the request was made, through `describeError`, since the API's `detail` already names what ran out and when it resets; a run failed at `stage: "quota"` shows its error in the project's run list. The cited-papers table stops looking papers up at the first `quota_exceeded`, shows the message once and marks the rest "not looked up".
 * **Implemented:** an administration page at `/admin` (`src/admin/AdminPage.tsx`), linked in the header only for admins; for anyone else it shows "Page not found", like the API. Accounts: a table filtered by status, newest first, 50 a page, with each account's plan as a menu, this month's usage, and the actions its status allows (approve, reactivate, make or remove admin, suspend after a confirmation); the admin's own row has none. Plans: a table of the limits and the number of accounts, with a form to change one or add one, where an empty limit is no limit. It is in `src/a11y.test.tsx` like every page. Last login is not shown: nothing records it yet.
+* **Implemented:** the administration page's usage section (`src/admin/UsageReport.tsx`): a month chosen from the last twelve, one row per account with its claims, papers and lookups and its tokens per model tier (input and output for the chat tiers, input for embeddings), and a total row.
 
 #### LiteLLM backstop
 

@@ -37,6 +37,7 @@ TABLES = {
     "author_memories",
     "plans",
     "usage_counters",
+    "usage_events",
 }
 
 

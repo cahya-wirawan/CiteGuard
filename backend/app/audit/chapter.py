@@ -26,7 +26,8 @@ audit worker passes one), the run's claims are reserved against the user's
 monthly limit right after extraction, before any claim runs. A run that does not
 fit fails whole at `stage: "quota"`. A cache hit gives its unit back as it
 finishes, and a failed run gives back the claims it did not finish. Without a
-gate (the benchmark runners, `python -m app.audit`) nothing is counted.
+gate (the benchmark runners, `python -m app.audit`) nothing is counted. With a
+`UsageLog`, the run's model tokens are written to `usage_events` when it ends.
 
 Any exception from step 2 on fails the run: the claims still running are
 cancelled, the run is marked `FAILED` with the error in `metrics_summary`,
@@ -39,6 +40,7 @@ verified claims are served from the claim cache.
 """
 
 import asyncio
+import contextlib
 import logging
 import time
 import uuid
@@ -79,6 +81,7 @@ from app.memory.service import CiteGuardMemoryService, Suppression, is_finding
 from app.pipeline.state import ClaimResult, ClaimTask
 from app.tracing import audit_span, claim_span, current_trace_id
 from app.usage.counters import QuotaExceeded
+from app.usage.tokens import UsageLog
 
 logger = logging.getLogger(__name__)
 
@@ -192,11 +195,12 @@ class ChapterAuditor:
         memory: SuppressionMemory | None = None,
         trace_tags: Sequence[str] = (),
         quota: QuotaGate | None = None,
+        usage: UsageLog | None = None,
     ) -> None:
         """`trace_tags` are added to every run's trace besides `profile:<name>`;
         the ablation runner tags the traces of one benchmark run with them.
-        `quota` counts each run's claims against its user's limit; None counts
-        nothing (benchmarks)."""
+        `quota` counts each run's claims against its user's limit, and `usage`
+        records each run's model tokens; None counts nothing (benchmarks)."""
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         self.sessions = sessions
@@ -208,6 +212,7 @@ class ChapterAuditor:
         self.memory: SuppressionMemory = memory or CiteGuardMemoryService(sessions)
         self.trace_tags = tuple(trace_tags)
         self.quota = quota
+        self.usage = usage
 
     async def audit(
         self, request: AuditChapterRequested, trace_parent: Context | None = None
@@ -233,9 +238,23 @@ class ChapterAuditor:
             parent=trace_parent,
             extra_tags=self.trace_tags,
         ) as span:
-            outcome = await self._audit(request, row.status, str(row.triggered_by))
+            async with self._recording(request, row.triggered_by):
+                outcome = await self._audit(request, row.status, str(row.triggered_by))
             span.set_attribute("citeguard.outcome", outcome.value)
             return outcome
+
+    def _recording(
+        self, request: AuditChapterRequested, user_id: uuid.UUID
+    ) -> contextlib.AbstractAsyncContextManager[object]:
+        """The run's token record (TDD §8, "Counting usage"), when the worker keeps one."""
+        if self.usage is None:
+            return contextlib.nullcontext()
+        return self.usage.recording(
+            "claim",
+            project_id=request.project_id,
+            user_id=user_id,
+            audit_run_id=request.audit_run_id,
+        )
 
     async def _audit(self, request: AuditChapterRequested, status: str, user_id: str) -> Outcome:
         run_id = request.audit_run_id

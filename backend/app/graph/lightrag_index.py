@@ -16,8 +16,9 @@ extraction (AGENTS.md: no client-side response caching).
 """
 
 import asyncio
+import functools
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -28,6 +29,8 @@ from lightrag.utils import EmbeddingFunc, TiktokenTokenizer, Tokenizer, Tokenize
 from app.db.models import EMBEDDING_DIMENSIONS
 from app.embeddings import Embedder
 from app.llm import LiteLlmChat
+from app.usage.tokens import Metering, metering
+from app.usage.tokens import current as current_metering
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +150,42 @@ def byte_tokenizer() -> Tokenizer:
     return Tokenizer("bytes", implementation)
 
 
+class _ScopedChat:
+    """A chat model that counts its calls against a workspace's current meter.
+
+    LightRAG runs its model calls in worker tasks it starts once and keeps; their
+    context is that of the paper that started them, not the paper being inserted.
+    Each call therefore makes the meter of the insert in progress current itself
+    (`app.usage.tokens`)."""
+
+    def __init__(self, chat: ChatModel | LiteLlmChat, scope: Callable[[], Metering | None]) -> None:
+        self._chat = chat
+        self._scope = scope
+
+    async def complete(
+        self,
+        messages: Sequence[dict[str, Any]],
+        response_format: dict[str, Any] | None = None,
+        temperature: float | None = None,
+    ) -> str:
+        with metering(self._scope()):
+            return await self._chat.complete(
+                messages, response_format=response_format, temperature=temperature
+            )
+
+
+class _ScopedEmbedder:
+    """An embedder that counts its calls like `_ScopedChat`."""
+
+    def __init__(self, embedder: Embedder, scope: Callable[[], Metering | None]) -> None:
+        self._embedder = embedder
+        self._scope = scope
+
+    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
+        with metering(self._scope()):
+            return await self._embedder.embed(texts)
+
+
 class LightRagIndex:
     """The worker's LightRAG instances, one per workspace, kept for its lifetime.
 
@@ -172,6 +211,8 @@ class LightRagIndex:
         self._tokenizer = tokenizer
         self._instances: dict[str, LightRAG] = {}
         self._locks: dict[str, asyncio.Lock] = {}
+        # The meter of the insert in progress, per workspace (inserts are serialised).
+        self._scopes: dict[str, Metering | None] = {}
         self._create_lock = asyncio.Lock()
 
     async def _instance(self, workspace: str) -> LightRAG:
@@ -179,10 +220,11 @@ class LightRagIndex:
             rag = self._instances.get(workspace)
             if rag is None:
                 self._working_dir.mkdir(parents=True, exist_ok=True)
+                scope = functools.partial(self._scopes.get, workspace)
                 rag = build_lightrag(
                     workspace,
-                    chat=self._chat,
-                    embedder=self._embedder,
+                    chat=_ScopedChat(self._chat, scope),
+                    embedder=_ScopedEmbedder(self._embedder, scope),
                     embedding_model=self._embedding_model,
                     working_dir=self._working_dir,
                     tokenizer=self._tokenizer,
@@ -201,9 +243,13 @@ class LightRagIndex:
         """
         rag = await self._instance(workspace)
         async with self._locks[workspace]:
-            await rag.ainsert_custom_chunks(
-                "\n\n".join(chunks), list(chunks), doc_id=paper_doc_id(paper_id)
-            )
+            self._scopes[workspace] = current_metering()
+            try:
+                await rag.ainsert_custom_chunks(
+                    "\n\n".join(chunks), list(chunks), doc_id=paper_doc_id(paper_id)
+                )
+            finally:
+                self._scopes[workspace] = None
 
     async def close(self) -> None:
         for workspace, rag in list(self._instances.items()):

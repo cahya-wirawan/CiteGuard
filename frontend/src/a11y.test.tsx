@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { recentMonths } from "@/admin/UsageReport";
 import { App, createQueryClient } from "@/App";
 import { setTheme } from "@/lib/theme";
 import { seriousViolations } from "@/test/axe";
@@ -20,7 +21,24 @@ const P = `/api/v1/projects/${PROJECT.id}`;
 
 function world(session: "valid" | "none" | "admin" = "valid") {
   const fake = installFakeApi({ session: session === "admin" ? "valid" : session, projects: [PROJECT] });
-  if (session === "admin") fake.user = { ...fake.user, role: "admin" };
+  if (session === "admin") {
+    fake.user = { ...fake.user, role: "admin" };
+    const period = recentMonths()[0]!;
+    fake.usageReports[period] = {
+      period,
+      items: [
+        {
+          user_id: fake.user.id,
+          email: fake.user.email,
+          plan: "unlimited",
+          claims: 12,
+          papers: 3,
+          lookups: 40,
+          tokens: [{ kind: "claim", tier: "strong", calls: 12, prompt_tokens: 60000, completion_tokens: 4000 }],
+        },
+      ],
+    };
+  }
   fake.on(`GET ${P}/audits`, () =>
     json(200, {
       items: [

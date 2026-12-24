@@ -1,5 +1,5 @@
-"""The administration routes (TDD §8, "Routes"; W4-11): accounts and plans, for
-admins only. Everyone else gets the 404 of a route that does not exist.
+"""The administration routes (TDD §8, "Routes"; W4-11): accounts, plans and a
+month's usage, for admins only. Everyone else gets the 404 of a route that does not exist.
 
 Admins see accounts and their usage, never another user's projects, files,
 papers or reports: `OwnedProject` stays the only way into a project.
@@ -17,14 +17,24 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import SessionDep
 from app.api.errors import ApiError
 from app.auth import accounts
 from app.auth.deps import AdminUser
-from app.db.models import PLAN_LIMITS, Plan, User, UserRole, UserStatus
+from app.db.models import (
+    PLAN_LIMITS,
+    ModelTier,
+    Plan,
+    UsageCounter,
+    UsageEvent,
+    UsageKind,
+    User,
+    UserRole,
+    UserStatus,
+)
 from app.db.repositories import PlanRepository, UserRepository
 from app.usage import counters, plans
 
@@ -259,3 +269,105 @@ async def change_plan(
         raise _plan_exists(plan.name) from None
     await db.refresh(plan)
     return (await _plans_out(db, [plan]))[0]
+
+
+# --- usage --------------------------------------------------------------------
+
+Period = Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM (UTC)")]
+
+
+class TokenUse(BaseModel):
+    kind: UsageKind
+    tier: ModelTier
+    calls: int
+    prompt_tokens: int
+    completion_tokens: int
+
+
+class AccountUsage(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    plan: str
+    claims: int
+    papers: int
+    lookups: int = Field(description="Summed over the month's days")
+    tokens: list[TokenUse] = Field(description="By kind and model tier")
+
+
+class UsageReport(BaseModel):
+    period: str
+    items: list[AccountUsage] = Field(description="Most tokens first")
+
+
+def month_bounds(period: str) -> tuple[datetime, datetime]:
+    year, month = (int(part) for part in period.split("-"))
+    start = datetime(year, month, 1, tzinfo=UTC)
+    end = datetime(year + month // 12, month % 12 + 1, 1, tzinfo=UTC)
+    return start, end
+
+
+@router.get("/usage", responses=NOT_FOUND)
+async def usage_report(
+    admin: AdminUser, db: SessionDep, period: Period | None = None
+) -> UsageReport:
+    """What each account used in one month: the counted claims, papers and
+    lookups, and the model tokens the workers recorded (TDD §8, "Counting
+    usage"). Only accounts that used something are listed."""
+    period = period or datetime.now(UTC).strftime("%Y-%m")
+    start, end = month_bounds(period)
+    counted: dict[uuid.UUID, dict[str, int]] = {}
+    rows = await db.execute(
+        select(UsageCounter.user_id, UsageCounter.metric, func.sum(UsageCounter.used))
+        .where(
+            or_(
+                UsageCounter.period == period,
+                UsageCounter.period.like(f"{period}-%"),
+            )
+        )
+        .group_by(UsageCounter.user_id, UsageCounter.metric)
+    )
+    for user_id, metric, used in rows:
+        counted.setdefault(user_id, {})[metric] = int(used or 0)
+    spent: dict[uuid.UUID, list[TokenUse]] = {}
+    token_rows = await db.execute(
+        select(
+            UsageEvent.user_id,
+            UsageEvent.kind,
+            UsageEvent.tier,
+            func.sum(UsageEvent.calls),
+            func.sum(UsageEvent.prompt_tokens),
+            func.sum(UsageEvent.completion_tokens),
+        )
+        .where(UsageEvent.created_at >= start, UsageEvent.created_at < end)
+        .group_by(UsageEvent.user_id, UsageEvent.kind, UsageEvent.tier)
+        .order_by(UsageEvent.kind, UsageEvent.tier)
+    )
+    for user_id, kind, tier, calls, prompt, completion in token_rows:
+        spent.setdefault(user_id, []).append(
+            TokenUse(
+                kind=kind,  # type: ignore[arg-type]  # checked by the database
+                tier=tier,  # type: ignore[arg-type]
+                calls=int(calls or 0),
+                prompt_tokens=int(prompt or 0),
+                completion_tokens=int(completion or 0),
+            )
+        )
+    ids = set(counted) | set(spent)
+    users = list(await db.scalars(select(User).where(User.id.in_(ids)))) if ids else []
+
+    def total(user: User) -> int:
+        return sum(use.prompt_tokens + use.completion_tokens for use in spent.get(user.id, []))
+
+    items = [
+        AccountUsage(
+            user_id=user.id,
+            email=user.email,
+            plan=user.plan,
+            claims=counted.get(user.id, {}).get("claims", 0),
+            papers=counted.get(user.id, {}).get("papers", 0),
+            lookups=counted.get(user.id, {}).get("lookups", 0),
+            tokens=spent.get(user.id, []),
+        )
+        for user in sorted(users, key=lambda user: (-total(user), user.email))
+    ]
+    return UsageReport(period=period, items=items)

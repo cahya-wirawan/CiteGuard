@@ -17,6 +17,9 @@ knowledge graph is built. For a paper's message:
   shown to the author is then a fixed sentence: the exception (a database, LiteLLM
   or Neo4j error) goes to the log only.
 
+The model tokens a message's work used are written to `usage_events` for the
+project's owner (TDD §8, "Counting usage"), also when it fails.
+
 A graph's message is handled the same way, except that a failure never touches
 `ingest_status`: on the last delivery the worker sets `graph_status = 'FAILED'`
 with a fixed sentence, and the paper stays searchable.
@@ -44,6 +47,7 @@ from app.llm import LiteLlmChat
 from app.messaging.broker import Broker
 from app.messaging.consumer import delivery_count
 from app.messaging.topology import DELIVERY_LIMIT, GRAPH_PAPER, INGEST_PAPER, declare_topology
+from app.usage.tokens import UsageLog
 
 logger = logging.getLogger("app.workers.ingest_worker")
 
@@ -68,7 +72,11 @@ async def handle(service: IngestService, message: AbstractIncomingMessage) -> No
         return
     paper = f"paper {request.paper_id} ({request.cite_key})"
     try:
-        result = await service.ingest(request)
+        # The embeddings' tokens are recorded for the project's owner (TDD §8).
+        async with UsageLog(service.sessions).recording(
+            "ingest_embedding", project_id=request.project_id, paper_id=request.paper_id
+        ):
+            result = await service.ingest(request)
     except PermanentIngestError as error:
         logger.error("%s failed: %s", paper, error)
         await _fail(service, request, message, str(error))
@@ -112,7 +120,10 @@ async def handle_graph(service: IngestService, message: AbstractIncomingMessage)
         return
     paper = f"paper {request.paper_id} ({request.cite_key})"
     try:
-        result = await service.build_graph(request)
+        async with UsageLog(service.sessions).recording(
+            "graph_extraction", project_id=request.project_id, paper_id=request.paper_id
+        ):
+            result = await service.build_graph(request)
     except Exception:
         attempt = delivery_count(message)
         if attempt >= DELIVERY_LIMIT:

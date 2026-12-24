@@ -35,6 +35,7 @@ from app.db.models import (
     RevisionPatch,
     ThesisFile,
     UsageCounter,
+    UsageEvent,
     User,
     VerifiedClaimCache,
 )
@@ -617,3 +618,10 @@ class UsageCounterRepository(Repository[UsageCounter]):
     which locks the row; this is for reading and for tests."""
 
     model = UsageCounter
+
+
+class UsageEventRepository(Repository[UsageEvent]):
+    """Rows of `usage_events`. Written by `app.usage.tokens.UsageLog`, summed by
+    the administration routes; this is for reading and for tests."""
+
+    model = UsageEvent

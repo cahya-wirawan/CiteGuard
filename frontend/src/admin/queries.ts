@@ -32,6 +32,14 @@ export function useChangeAccount() {
   });
 }
 
+export function useUsageReport(period: string) {
+  return useQuery({
+    queryKey: ["admin", "usage", period],
+    queryFn: () => api.usageReport(period),
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function usePlans() {
   return useQuery({ queryKey: plansKey, queryFn: api.adminPlans });
 }
