@@ -23,6 +23,7 @@ from citeguard_contracts import (
     BibEntry,
     RawSegment,
     SourceLines,
+    ThesisFiles,
     UnifiedDiff,
 )
 from citeguard_mcp import create_server, load_token, serve
@@ -30,7 +31,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 
-from latex_mcp import __version__, bibtex, latex
+from latex_mcp import __version__, bibtex, includes, latex
 from latex_mcp.diff import read_lines, replace_lines
 from latex_mcp.paths import ProjectFiles, ToolInputError, read_text
 
@@ -159,6 +160,47 @@ def build_server(
         except ToolInputError as error:
             raise ToolError(str(error)) from None
         return UnifiedDiff(file_path=display, line_start=line_start, line_end=line_end, diff=diff)
+
+    @server.tool(annotations={"readOnlyHint": True})
+    def list_thesis_files(project_id: str, main_path: str) -> ThesisFiles:
+        """List the .tex files of a thesis: main_path first, then every file it pulls
+        in with \\input, \\include or \\subfile, in document order and followed
+        into the included files. Names are relative to the main file's directory, as
+        in TeX. Included files that do not exist are listed under `missing`."""
+        _check_project(project_id)
+        try:
+            path, display = files.resolve(project_id, main_path, (".tex",))
+            source = read_text(path, display)
+        except ToolInputError as error:
+            raise ToolError(str(error)) from None
+        base = PurePosixPath(display).parent
+        found: list[str] = [display]
+        missing: list[str] = []
+
+        def follow(text: str, depth: int) -> None:
+            for command, name in includes.included_names(text):
+                relative = includes.file_name(command, name)
+                if relative is None:
+                    continue
+                candidate = str(base / relative)
+                if candidate in found or candidate in missing:
+                    continue
+                if len(found) >= includes.MAX_FILES:
+                    return
+                try:
+                    included, shown = files.resolve(project_id, candidate, (".tex",))
+                    content = read_text(included, shown)
+                except ToolInputError:
+                    missing.append(candidate)
+                    continue
+                if shown in found:
+                    continue
+                found.append(shown)
+                if depth < includes.MAX_DEPTH:
+                    follow(content, depth + 1)
+
+        follow(source, 1)
+        return ThesisFiles(main_path=display, files=found, missing=missing)
 
     return server
 

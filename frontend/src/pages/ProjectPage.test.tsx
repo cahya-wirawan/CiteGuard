@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 
 import { createQueryClient } from "@/App";
 import type { AuditRunListItem } from "@/lib/api";
+import { mainFile } from "@/audit/ProjectAudits";
 import { ProjectPage } from "@/pages/ProjectPage";
 import { AUDIT_FORM_ID } from "@/projects/GettingStarted";
 import fixture from "@/test/fixtures/audit-report.json";
@@ -25,6 +26,7 @@ const run = (n: number, fields: Partial<AuditRunListItem>): AuditRunListItem => 
   section_heading: null,
   bib_path: null,
   ablation_profile: "full",
+  thesis_audit_id: null,
   created_at: "2026-12-03T10:00:00Z",
   started_at: null,
   completed_at: null,
@@ -38,6 +40,11 @@ function RunPage() {
   return <p>Workbench of {runId}</p>;
 }
 
+function ThesisPage() {
+  const { thesisAuditId } = useParams();
+  return <p>Thesis audit {thesisAuditId}</p>;
+}
+
 function setup(configure: (fake: ReturnType<typeof installFakeApi>) => void) {
   const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
   fake.on(`GET /api/v1/projects/${PROJECT.id}/audits`, () => json(200, { items: [] }));
@@ -49,6 +56,7 @@ function setup(configure: (fake: ReturnType<typeof installFakeApi>) => void) {
         <Routes>
           <Route path="/projects/:projectId" element={<ProjectPage runsPollMs={25} />} />
           <Route path="/projects/:projectId/audits/:runId" element={<RunPage />} />
+          <Route path="/projects/:projectId/thesis-audits/:thesisAuditId" element={<ThesisPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -115,6 +123,98 @@ test("without a file listing the chapter's path is typed, and refusals are expla
 });
 
 const AUDITS = /audits/i;
+
+test("a whole thesis is audited from its main file and opens the combined report", async () => {
+  let sent: unknown = null;
+  const thesisId = "0190a3c4-0000-7000-b000-000000000001";
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
+      json(200, {
+        items: [
+          { path: "uploads/20261224-090000/thesis/chapters/intro.tex", size: 900 },
+          { path: "uploads/20261224-090000/thesis/main.tex", size: 300 },
+          { path: "uploads/20261224-090000/thesis/notes.md", size: 30 },
+          { path: "uploads/20261224-090000/thesis/references.bib", size: 900 },
+        ],
+        truncated: false,
+      }),
+    );
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/thesis-audits`, (body) => {
+      sent = body;
+      return json(202, { id: thesisId });
+    });
+  });
+
+  await waitFor(() => expect(screen.getByLabelText("Chapter")).toBeEnabled());
+  await user.click(screen.getByRole("radio", { name: "Whole thesis" }));
+  const main = screen.getByLabelText("Main file");
+  // Only .tex files, the main file chosen; no section for a whole thesis.
+  expect(within(main).getAllByRole("option").map((o) => o.textContent)).toEqual([
+    "uploads/20261224-090000/thesis/chapters/intro.tex",
+    "uploads/20261224-090000/thesis/main.tex",
+  ]);
+  expect(main).toHaveValue("uploads/20261224-090000/thesis/main.tex");
+  expect(screen.queryByLabelText("Section (optional)")).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Audit the whole thesis" }));
+
+  expect(await screen.findByText(`Thesis audit ${thesisId}`)).toBeInTheDocument();
+  expect(sent).toEqual({
+    main_path: "uploads/20261224-090000/thesis/main.tex",
+    bib_path: "uploads/20261224-090000/thesis/references.bib",
+  });
+});
+
+test("a thesis whose main file cannot be read is explained", async () => {
+  const { user } = setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () =>
+      json(200, { items: [{ path: "main.tex", size: 30 }], truncated: false }),
+    );
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/thesis-audits`, () =>
+      problem(422, "thesis_unreadable", "main.tex is not UTF-8 text"),
+    );
+  });
+  await waitFor(() => expect(screen.getByLabelText("Chapter")).toBeEnabled());
+  await user.click(screen.getByRole("radio", { name: "Whole thesis" }));
+  await user.click(screen.getByRole("button", { name: "Audit the whole thesis" }));
+  expect(
+    await screen.findByText("The main file could not be read: main.tex is not UTF-8 text"),
+  ).toBeInTheDocument();
+});
+
+test("the main file is a main.tex or thesis.tex nearest the top, else the top .tex", () => {
+  expect(mainFile(["a/chapters/x.tex", "a/main.tex", "main.md"])).toBe("a/main.tex");
+  expect(mainFile(["a/b/thesis.tex", "a/intro.tex"])).toBe("a/b/thesis.tex");
+  expect(mainFile(["a/b/c.tex", "a/d.tex"])).toBe("a/d.tex");
+  expect(mainFile(["notes.md"])).toBeUndefined();
+});
+
+test("a whole-thesis audit's runs are listed together and open its report", async () => {
+  const thesisId = "0190a3c4-0000-7000-b000-000000000002";
+  const ofThesis = { thesis_audit_id: thesisId };
+  const runs = [
+    run(4, { status: "COMPLETED", file_path: "chapters/one.tex", claims_total: 2 }),
+    run(3, { ...ofThesis, status: "QUEUED", file_path: "thesis/chapters/method.tex" }),
+    run(2, { ...ofThesis, status: "COMPLETED", file_path: "thesis/chapters/intro.tex", claims_total: 5 }),
+    run(1, { ...ofThesis, status: "COMPLETED", file_path: "thesis/main.tex", claims_total: 1 }),
+  ];
+  setup((fake) => {
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/files`, () => json(200, { items: [], truncated: false }));
+    fake.on(`GET /api/v1/projects/${PROJECT.id}/audits`, () => json(200, { items: runs }));
+  });
+
+  const list = await screen.findByRole("list", { name: AUDITS });
+  const items = within(list).getAllByRole("link");
+  expect(items).toHaveLength(2);
+  expect(items[0]).toHaveTextContent("chapters/one.tex");
+  expect(items[1]).toHaveTextContent("Running");
+  expect(items[1]).toHaveTextContent("Whole thesis");
+  expect(items[1]).toHaveTextContent("thesis/main.tex");
+  expect(items[1]).toHaveTextContent("2 of 3 files done");
+  expect(items[1]).toHaveTextContent("6 claims");
+  expect(items[1]).toHaveAttribute("href", `/projects/${PROJECT.id}/thesis-audits/${thesisId}`);
+});
+
 
 test("the runs are listed and a running one moves on without a reload", async () => {
   const runs = [

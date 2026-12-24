@@ -33,6 +33,7 @@ from app.db.models import (
     RefreshToken,
     ReviewState,
     RevisionPatch,
+    ThesisAudit,
     ThesisFile,
     UsageCounter,
     UsageEvent,
@@ -625,3 +626,9 @@ class UsageEventRepository(Repository[UsageEvent]):
     the administration routes; this is for reading and for tests."""
 
     model = UsageEvent
+
+
+class ThesisAuditRepository(Repository[ThesisAudit]):
+    """Rows of `thesis_audits`, the groups of a whole-thesis audit (W4-01)."""
+
+    model = ThesisAudit

@@ -32,6 +32,7 @@ async def test_authenticated_tools_list_succeeds() -> None:
             "resolve_bibtex_key",
             "read_latex_lines",
             "generate_latex_diff",
+            "list_thesis_files",
         }
         assert client.server_info is not None
         assert (client.server_info.name, client.server_info.version) == (NAME, __version__)

@@ -1,5 +1,7 @@
-/* The project page's audits (W3-03): start an audit of a chapter, and the
-   project's runs, newest first, each opening the live workbench.
+/* The project page's audits (W3-03): start an audit of a chapter, or of the
+   whole thesis from its main file (W4-01), and the project's runs, newest
+   first, each opening the live workbench; a whole-thesis audit's runs are
+   listed together and open its combined report.
 
    The chapter is chosen from the project's files when the API can list them
    (GET /projects/{id}/files): the project directory's and the uploaded ones.
@@ -8,12 +10,20 @@
    typed. Every audit started here runs the
    full system (the API allows no other profile). */
 
-import { CircleAlert, CircleCheck, FilePlus2, FileSearch, Loader2, Play } from "lucide-react";
+import { BookOpen, CircleAlert, CircleCheck, FilePlus2, FileSearch, Loader2, Play } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { ChapterUpload, DeleteUpload, isUploaded } from "@/audit/ChapterUpload";
-import { active, useAudits, useProjectFiles, useStartAudit } from "@/audit/runs";
+import {
+  active,
+  groupStatus,
+  runEntries,
+  useAudits,
+  useProjectFiles,
+  useStartAudit,
+  useStartThesisAudit,
+} from "@/audit/runs";
 import { AUDIT_FORM_ID } from "@/projects/GettingStarted";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
@@ -27,6 +37,8 @@ import { useWaitingForWorker } from "@/lib/workers";
 import { FormError } from "@/pages/LoginPage";
 
 const isChapter = (path: string) => /\.(tex|md)$/i.test(path);
+const isTex = (path: string) => /\.tex$/i.test(path);
+const depth = (path: string) => path.split("/").length;
 const isBib = (path: string) => /\.bib$/i.test(path);
 
 const SKIP_REASON: Record<SkippedFile["reason"], string> = {
@@ -48,6 +60,15 @@ export function projectChapter(uploaded: UploadedProject): string | undefined {
   return chapters.find((path) => path.split("/").length > 3) ?? chapters[0];
 }
 
+/** The likely main file of a thesis: a main.tex or thesis.tex nearest the top,
+ * else the .tex file nearest the top (chapters usually sit in a folder). */
+export function mainFile(paths: string[]): string | undefined {
+  const tex = paths.filter(isTex);
+  const byDepth = (a: string, b: string) => depth(a) - depth(b);
+  const named = tex.filter((path) => /(^|\/)(main|thesis)\.tex$/i.test(path)).sort(byDepth);
+  return named[0] ?? [...tex].sort(byDepth)[0];
+}
+
 function ProjectSummary({ uploaded }: { uploaded: UploadedProject }) {
   const kept = uploaded.items.length;
   return (
@@ -55,7 +76,7 @@ function ProjectSummary({ uploaded }: { uploaded: UploadedProject }) {
       <p>
         Added {kept} {kept === 1 ? "file" : "files"} from the project
         {uploaded.ignored > 0 && `; ${uploaded.ignored} other ${uploaded.ignored === 1 ? "entry was" : "entries were"} left out`}
-        . Choose the chapter to audit below.
+        . Choose the chapter to audit below, or audit the whole thesis.
       </p>
       {uploaded.skipped.length > 0 && (
         <>
@@ -83,6 +104,12 @@ function startError(error: unknown): string {
         return error.detail ?? "The chapter is not in the project directory.";
       case "broker_unavailable":
         return "The audit queue is not available, so no audit was started. Try again in a moment.";
+      case "thesis_unreadable":
+        return `The main file could not be read: ${error.detail ?? "no reason given"}`;
+      case "latex_unavailable":
+        return "The thesis cannot be read on this server right now, so no audit was started.";
+      case "too_many_files":
+        return error.detail ?? "The thesis includes too many files to audit at once.";
     }
   }
   return describeError(error);
@@ -93,13 +120,18 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
   const navigate = useNavigate();
   const files = useProjectFiles(projectId);
   const start = useStartAudit(projectId);
+  const startThesis = useStartThesisAudit(projectId);
+  const [scope, setScope] = useState<"chapter" | "thesis">("chapter");
+  const whole = scope === "thesis";
   const listed = files.data?.items ?? [];
   const chapters = listed.filter((file) => isChapter(file.path));
+  const texFiles = chapters.filter((file) => isTex(file.path));
   const bibs = listed.filter((file) => isBib(file.path));
   // Without a listing (the API cannot read the project directory) the path is typed.
   const typed = files.isError || (files.isSuccess && chapters.length === 0);
 
   const [chapter, setChapter] = useState("");
+  const [main, setMain] = useState("");
   const [bib, setBib] = useState<string | null>(null);
   const [section, setSection] = useState("");
   // Open by default when there is no chapter to choose yet; null until toggled.
@@ -107,12 +139,28 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
   const [project, setProject] = useState<UploadedProject | null>(null);
   const showUpload = adding ?? (files.isSuccess && chapters.length === 0);
   const chosenChapter = typed ? chapter : chapter || (chapters[0]?.path ?? "");
+  const chosenMain = typed
+    ? main
+    : main || (mainFile(texFiles.map((file) => file.path)) ?? "");
+  const chosen = whole ? chosenMain : chosenChapter;
+  const pending = start.isPending || startThesis.isPending;
+  const failed = whole ? startThesis : start;
   const defaultBib = bibs.find((file) => file.path.endsWith("references.bib")) ?? bibs[0];
   const chosenBib = bib ?? (typed ? "" : (defaultBib?.path ?? ""));
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (!chosenChapter.trim()) return;
+    if (!chosen.trim()) return;
+    if (whole) {
+      startThesis.mutate(
+        { mainPath: chosenMain.trim(), bibPath: chosenBib.trim() || undefined },
+        {
+          onSuccess: (thesis) =>
+            void navigate(`/projects/${projectId}/thesis-audits/${thesis.id}`),
+        },
+      );
+      return;
+    }
     start.mutate(
       {
         filePath: chosenChapter.trim(),
@@ -129,7 +177,7 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
         <CardTitle>Audit a chapter</CardTitle>
         <CardDescription>
           Every cited sentence is checked against its paper. The workbench opens and fills in claim
-          by claim.
+          by claim. For a whole thesis, choose its main file: each file it includes is audited.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
@@ -156,6 +204,8 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
             onProjectUploaded={(uploaded) => {
               const chosen = projectChapter(uploaded);
               if (chosen) setChapter(chosen);
+              const projectMain = mainFile(uploaded.items.map((file) => file.path));
+              if (projectMain) setMain(projectMain);
               const bibs = uploaded.items.map((file) => file.path).filter(isBib);
               const projectBib = bibs.find((path) => path.endsWith("/references.bib")) ?? bibs[0];
               if (projectBib) setBib(projectBib);
@@ -166,40 +216,70 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
         )}
         {project && !showUpload && <ProjectSummary uploaded={project} />}
         <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
+          <div
+            role="radiogroup"
+            aria-label="What to audit"
+            className="inline-flex justify-self-start rounded-md border bg-card p-0.5 sm:col-span-2"
+          >
+            {(["chapter", "thesis"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={scope === value}
+                onClick={() => setScope(value)}
+                className={cn(
+                  "rounded px-3 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
+                  scope === value
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {value === "chapter" ? "One chapter" : "Whole thesis"}
+              </button>
+            ))}
+          </div>
           <div className="grid content-start gap-2">
-            <Label htmlFor={`${id}-chapter`}>Chapter</Label>
+            <Label htmlFor={`${id}-chapter`}>{whole ? "Main file" : "Chapter"}</Label>
             {typed ? (
               <Input
                 id={`${id}-chapter`}
-                value={chapter}
-                onChange={(event) => setChapter(event.target.value)}
-                placeholder="chapters/related-work.tex"
+                value={whole ? main : chapter}
+                onChange={(event) => (whole ? setMain : setChapter)(event.target.value)}
+                placeholder={whole ? "main.tex" : "chapters/related-work.tex"}
                 className="font-mono"
                 required
               />
             ) : (
               <select
                 id={`${id}-chapter`}
-                value={chosenChapter}
-                onChange={(event) => setChapter(event.target.value)}
+                value={chosen}
+                onChange={(event) => (whole ? setMain : setChapter)(event.target.value)}
                 disabled={files.isPending}
                 className={cn(selectClass, "font-mono")}
               >
                 {files.isPending && <option value="">Loading the files…</option>}
-                {chapters.map((file) => (
+                {(whole ? texFiles : chapters).map((file) => (
                   <option key={file.path} value={file.path}>
                     {file.path}
                   </option>
                 ))}
               </select>
             )}
-            {!typed && isUploaded(chosenChapter) && (
+            {whole && (
+              <p className="text-xs text-muted-foreground">
+                The files it pulls in with \input, \include or \subfile are audited one by one,
+                as one audit.
+              </p>
+            )}
+            {!typed && isUploaded(chosen) && (
               <DeleteUpload
-                key={chosenChapter}
+                key={chosen}
                 projectId={projectId}
-                path={chosenChapter}
+                path={chosen}
                 onDeleted={() => {
                   setChapter("");
+                  setMain("");
                   // Open the upload panel again if no chapter is left.
                   setAdding(null);
                 }}
@@ -248,20 +328,22 @@ export function StartAuditForm({ projectId }: { projectId: string }) {
               />
             )}
           </div>
-          <div className="grid gap-2 sm:col-span-2">
-            <Label htmlFor={`${id}-section`}>Section (optional)</Label>
-            <Input
-              id={`${id}-section`}
-              value={section}
-              onChange={(event) => setSection(event.target.value)}
-              placeholder="Audit only this section, e.g. Retrieval for Verification"
-            />
-          </div>
+          {!whole && (
+            <div className="grid gap-2 sm:col-span-2">
+              <Label htmlFor={`${id}-section`}>Section (optional)</Label>
+              <Input
+                id={`${id}-section`}
+                value={section}
+                onChange={(event) => setSection(event.target.value)}
+                placeholder="Audit only this section, e.g. Retrieval for Verification"
+              />
+            </div>
+          )}
           <div className="flex flex-col gap-3 sm:col-span-2">
-            {start.isError && <FormError message={startError(start.error)} />}
-            <Button type="submit" disabled={start.isPending || !chosenChapter.trim()} className="self-start">
-              {start.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
-              Start the audit
+            {failed.isError && <FormError message={startError(failed.error)} />}
+            <Button type="submit" disabled={pending || !chosen.trim()} className="self-start">
+              {pending ? <Loader2 className="animate-spin" aria-hidden /> : <Play aria-hidden />}
+              {whole ? "Audit the whole thesis" : "Start the audit"}
             </Button>
           </div>
         </form>
@@ -277,33 +359,82 @@ const STATUS_TEXT: Record<AuditRunListItem["status"], string> = {
   FAILED: "Failed",
 };
 
-function RunStatus({ run }: { run: AuditRunListItem }) {
-  const Icon =
-    run.status === "COMPLETED" ? CircleCheck : run.status === "FAILED" ? CircleAlert : Loader2;
+export function RunStatus({ status }: { status: AuditRunListItem["status"] }) {
+  const Icon = status === "COMPLETED" ? CircleCheck : status === "FAILED" ? CircleAlert : Loader2;
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium",
-        run.status === "COMPLETED" && "bg-status-supported-soft text-status-supported",
-        run.status === "FAILED" && "bg-status-contradicted-soft text-status-contradicted",
-        (run.status === "QUEUED" || run.status === "RUNNING") && "bg-muted text-muted-foreground",
+        status === "COMPLETED" && "bg-status-supported-soft text-status-supported",
+        status === "FAILED" && "bg-status-contradicted-soft text-status-contradicted",
+        (status === "QUEUED" || status === "RUNNING") && "bg-muted text-muted-foreground",
       )}
     >
       <Icon
         className={cn(
           "size-3.5",
-          (run.status === "QUEUED" || run.status === "RUNNING") &&
+          (status === "QUEUED" || status === "RUNNING") &&
             "animate-spin motion-reduce:animate-none",
         )}
         aria-hidden
       />
-      {STATUS_TEXT[run.status]}
+      {STATUS_TEXT[status]}
     </span>
   );
 }
 
-const when = (iso: string) =>
+export const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+const rowClass =
+  "flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset";
+
+function SingleRun({ projectId, run }: { projectId: string; run: AuditRunListItem }) {
+  return (
+    <li>
+      <Link to={`/projects/${projectId}/audits/${run.id}`} className={rowClass}>
+        <RunStatus status={run.status} />
+        <span className="font-mono text-sm">{run.file_path}</span>
+        {run.section_heading && (
+          <span className="text-sm text-muted-foreground">§ {run.section_heading}</span>
+        )}
+        <span className="ml-auto text-xs text-muted-foreground">
+          {run.claims_total !== null && `${run.claims_total} claims · `}
+          {when(run.created_at)}
+        </span>
+        {run.error && <span className="w-full text-xs text-status-contradicted">{run.error}</span>}
+      </Link>
+    </li>
+  );
+}
+
+/** A whole-thesis audit in the run list: its runs together, opening its report. */
+function ThesisEntry({ projectId, id, runs }: { projectId: string; id: string; runs: AuditRunListItem[] }) {
+  // Newest first, so the oldest run, the main file, is last.
+  const main = runs[runs.length - 1]!;
+  const claims = runs.reduce((sum, run) => sum + (run.claims_total ?? 0), 0);
+  const done = runs.filter((run) => !active(run)).length;
+  const status = groupStatus(runs);
+  return (
+    <li>
+      <Link to={`/projects/${projectId}/thesis-audits/${id}`} className={rowClass}>
+        <RunStatus status={status} />
+        <span className="inline-flex items-center gap-1.5 text-sm">
+          <BookOpen className="size-4 text-muted-foreground" aria-hidden />
+          Whole thesis
+        </span>
+        <span className="font-mono text-sm">{main.file_path}</span>
+        <span className="ml-auto text-xs text-muted-foreground">
+          {status === "QUEUED" || status === "RUNNING"
+            ? `${done} of ${runs.length} files done · `
+            : `${runs.length} ${runs.length === 1 ? "file" : "files"} · `}
+          {claims > 0 && `${claims} claims · `}
+          {when(main.created_at)}
+        </span>
+      </Link>
+    </li>
+  );
+}
 
 export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?: number }) {
   const runs = useAudits(projectId, pollMs);
@@ -326,27 +457,13 @@ export function AuditRunList({ projectId, pollMs }: { projectId: string; pollMs?
       {waiting && <WorkerNotice worker="audit" className="mt-3" />}
       {runs.data && runs.data.length > 0 && (
         <ul aria-labelledby="audits-heading" className="mt-3 divide-y rounded-xl border bg-card">
-          {runs.data.map((run) => (
-            <li key={run.id}>
-              <Link
-                to={`/projects/${projectId}/audits/${run.id}`}
-                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-3 transition-colors hover:bg-accent/60 focus-visible:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring focus-visible:ring-inset"
-              >
-                <RunStatus run={run} />
-                <span className="font-mono text-sm">{run.file_path}</span>
-                {run.section_heading && (
-                  <span className="text-sm text-muted-foreground">§ {run.section_heading}</span>
-                )}
-                <span className="ml-auto text-xs text-muted-foreground">
-                  {run.claims_total !== null && `${run.claims_total} claims · `}
-                  {when(run.created_at)}
-                </span>
-                {run.error && (
-                  <span className="w-full text-xs text-status-contradicted">{run.error}</span>
-                )}
-              </Link>
-            </li>
-          ))}
+          {runEntries(runs.data).map((entry) =>
+            entry.kind === "thesis" ? (
+              <ThesisEntry key={entry.id} projectId={projectId} id={entry.id} runs={entry.runs} />
+            ) : (
+              <SingleRun key={entry.run.id} projectId={projectId} run={entry.run} />
+            ),
+          )}
         </ul>
       )}
     </section>

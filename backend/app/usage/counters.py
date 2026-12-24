@@ -170,8 +170,10 @@ async def lock_user(db: AsyncSession, user_id: uuid.UUID) -> None:
 
 
 async def active_audits(db: AsyncSession, user_id: uuid.UUID) -> int:
+    """The user's audits `QUEUED` or `RUNNING`. The chapters of a whole-thesis
+    audit (W4-01) count as one audit together."""
     count = await db.scalar(
-        select(func.count())
+        select(func.count(func.distinct(func.coalesce(AuditRun.thesis_audit_id, AuditRun.id))))
         .select_from(AuditRun)
         .where(AuditRun.triggered_by == user_id, AuditRun.status.in_(("QUEUED", "RUNNING")))
     )

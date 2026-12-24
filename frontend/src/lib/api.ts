@@ -14,6 +14,7 @@ import type {
   AblationProfile,
   AuditReport,
   AuditRunStatus,
+  EntailmentStatus,
   ReportPatch,
   ReviewState,
 } from "@/audit/report";
@@ -209,6 +210,8 @@ export interface AuditRun {
   section_heading: string | null;
   bib_path: string | null;
   ablation_profile: AblationProfile;
+  /** The whole-thesis audit this run is one chapter of (W4-01). */
+  thesis_audit_id: string | null;
   created_at: string;
 }
 
@@ -220,6 +223,33 @@ export interface AuditRunListItem extends AuditRun {
   claims_total: number | null;
   /** Once FAILED. */
   error: string | null;
+}
+
+/** One chapter of a whole-thesis audit, with its counts once COMPLETED. */
+export interface ThesisChapter {
+  run: AuditRunListItem;
+  statuses: Partial<Record<EntailmentStatus, number>>;
+  patches: number | null;
+}
+
+/** A whole thesis audited at once (W4-01): one run per file its main file
+ * includes, main file first. Totals are over the completed chapters. */
+export interface ThesisAudit {
+  id: string;
+  project_id: string;
+  main_path: string;
+  bib_path: string | null;
+  /** Included files that could not be read; they are not audited. */
+  missing_files: string[];
+  created_at: string;
+  status: AuditRunStatus;
+  chapters: ThesisChapter[];
+  totals: { claims: number; statuses: Partial<Record<EntailmentStatus, number>>; patches: number };
+}
+
+export interface ThesisAuditStart {
+  mainPath: string;
+  bibPath?: string;
 }
 
 export interface AuditStart {
@@ -554,6 +584,18 @@ export const api = {
         section_heading: start.sectionHeading || undefined,
         bib_path: start.bibPath || undefined,
       }),
+    ),
+
+  /** Queues an audit of every file the main file includes (202). */
+  startThesisAudit: (projectId: string, start: ThesisAuditStart) =>
+    request<ThesisAudit>(
+      `/projects/${encodeURIComponent(projectId)}/thesis-audits`,
+      json({ main_path: start.mainPath, bib_path: start.bibPath || undefined }),
+    ),
+
+  thesisAudit: (projectId: string, thesisAuditId: string) =>
+    request<ThesisAudit>(
+      `/projects/${encodeURIComponent(projectId)}/thesis-audits/${encodeURIComponent(thesisAuditId)}`,
     ),
 
   auditReport: (runId: string) =>

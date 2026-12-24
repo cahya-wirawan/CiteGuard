@@ -17,7 +17,7 @@ export type Variant =
   | "ungrounded"
   | "remembered";
 
-const VARIANT_OF: Record<EntailmentStatus, Variant> = {
+export const VARIANT_OF: Record<EntailmentStatus, Variant> = {
   SUPPORTED: "supported",
   PARTIALLY_SUPPORTED: "partial",
   CONTRADICTED: "contradicted",

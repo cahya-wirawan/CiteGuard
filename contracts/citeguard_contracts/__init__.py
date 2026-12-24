@@ -66,6 +66,7 @@ from citeguard_contracts.tools import (
     PageText,
     RawSegment,
     SourceLines,
+    ThesisFiles,
     UnifiedDiff,
 )
 from citeguard_contracts.verdict import (
@@ -125,6 +126,7 @@ __all__ = [
     "RunSummary",
     "SourceLines",
     "Switches",
+    "ThesisFiles",
     "UnifiedDiff",
     "VerdictReady",
     "is_terminal",
