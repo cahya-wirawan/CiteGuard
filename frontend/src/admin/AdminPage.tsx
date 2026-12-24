@@ -1,5 +1,5 @@
 /* The administration page (TDD §8, "Frontend"; W4-11): accounts (approve,
-   suspend, make admin, change plan) and plans (their limits). Linked only for
+   suspend, make admin, change plan), a month's usage and plans (their limits). Linked only for
    admins; for anyone else the API answers 404 and so does this page. An admin
    cannot change their own status or role here, so nobody locks themselves out. */
 
@@ -7,6 +7,7 @@ import { Ban, CheckCircle2, Clock, Plus, ShieldCheck } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
 import { PAGE_SIZE, useAccounts, useChangeAccount, usePlans, useSavePlan } from "@/admin/queries";
+import { UsageReport } from "@/admin/UsageReport";
 import { useCurrentUser } from "@/auth/session";
 import { AppShell } from "@/components/AppShell";
 import { EmptyState, ErrorState, LoadingState, NotFoundState } from "@/components/states";
@@ -60,6 +61,7 @@ export function AdminPage() {
       </p>
       <div className="mt-8 grid gap-12">
         <Accounts me={user.id} />
+        <UsageReport />
         <Plans />
       </div>
     </AppShell>

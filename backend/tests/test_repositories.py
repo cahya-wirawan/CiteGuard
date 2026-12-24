@@ -28,6 +28,7 @@ from app.db.models import (
     RevisionPatch,
     ThesisFile,
     UsageCounter,
+    UsageEvent,
     User,
     VerifiedClaimCache,
 )
@@ -46,6 +47,7 @@ from app.db.repositories import (
     RevisionPatchRepository,
     ThesisFileRepository,
     UsageCounterRepository,
+    UsageEventRepository,
     UserRepository,
     VerifiedClaimCacheRepository,
 )
@@ -142,6 +144,20 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
     "usage_counters": (
         UsageCounterRepository,
         lambda g: UsageCounter(user_id=g.user.id, metric="lookups", period="2026-12-23", used=7),
+    ),
+    "usage_events": (
+        UsageEventRepository,
+        lambda g: UsageEvent(
+            user_id=g.user.id,
+            project_id=g.project.id,
+            audit_run_id=g.run.id,
+            paper_id=g.paper.id,
+            kind="claim",
+            tier="strong",
+            calls=3,
+            prompt_tokens=900,
+            completion_tokens=120,
+        ),
     ),
     "projects": (
         ProjectRepository,

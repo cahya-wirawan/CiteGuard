@@ -8,6 +8,7 @@ import type {
   Plan,
   Project,
   Usage,
+  UsageReport,
   User,
   Workers,
 } from "@/lib/api";
@@ -136,6 +137,8 @@ export interface FakeApi {
   /** The administration routes' accounts and plans; only an admin `user` reaches them. */
   accounts: AdminAccount[];
   plans: Plan[];
+  /** GET /admin/usage, by period; a period not listed used nothing. */
+  usageReports: Record<string, UsageReport>;
   /** Moves a paper on, as the ingest worker would. */
   ingest: (citeKey: string, change: Partial<Paper>) => void;
   /** Overrides one route, as "METHOD /path". */
@@ -156,6 +159,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     usage: STANDARD_USAGE,
     accounts: ACCOUNTS.map((account) => ({ ...account, usage: { ...account.usage } })),
     plans: PLANS.map((plan) => ({ ...plan })),
+    usageReports: {},
     ingest: (citeKey, change) => {
       for (const papers of Object.values(api.papers)) {
         const index = papers.findIndex((paper) => paper.cite_key === citeKey);
@@ -252,6 +256,7 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     const userMatch = path.match(/^\/api\/v1\/admin\/users\/([^/]+)$/);
     const planMatch = path.match(/^\/api\/v1\/admin\/plans\/([^/]+)$/);
     const known =
+      (path === "/api/v1/admin/usage" && method === "GET") ||
       (path === "/api/v1/admin/users" && method === "GET") ||
       (path === "/api/v1/admin/plans" && (method === "GET" || method === "POST")) ||
       ((userMatch || planMatch) && method === "PATCH");
@@ -259,6 +264,10 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     return () =>
       authenticated(() => {
         if (api.user.role !== "admin") return problem(404, "not_found", "Not Found");
+        if (path === "/api/v1/admin/usage") {
+          const period = url.searchParams.get("period") ?? "";
+          return json(200, api.usageReports[period] ?? { period, items: [] });
+        }
         if (path === "/api/v1/admin/users") {
           const status = url.searchParams.get("status");
           const limit = Number(url.searchParams.get("limit") ?? 100);

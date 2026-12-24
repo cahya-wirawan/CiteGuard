@@ -22,6 +22,7 @@ from typing import Final
 
 from citeguard_contracts import AblationProfile, switches
 from google.adk.agents import LlmAgent
+from google.adk.apps.app import App
 from google.adk.events.event import Event
 from google.adk.models.base_llm import BaseLlm
 from google.adk.runners import Runner
@@ -50,6 +51,7 @@ from app.audit.extraction_cache import (
     extractor_version,
 )
 from app.audit.steps import StepTracker
+from app.audit.tokens import TokenMeterPlugin, tiers_of
 from app.db.repositories import PaperRepository
 from app.pipeline.cache import ClaimCache
 from app.pipeline.mono import build_mono_workflow
@@ -98,9 +100,10 @@ class ClaimExtraction:
         self.agent = build_claim_extractor(
             config.fast, config.latex.url, config.latex.token, config.latex.httpx_client_factory
         )
+        # The plugin counts the extraction's tokens for the run's user (TDD §8).
+        plugin = TokenMeterPlugin(tiers_of([self.agent], config.fast, config.strong))
         self.runner = Runner(
-            agent=self.agent,
-            app_name=EXTRACTION_APP_NAME,
+            app=App(name=EXTRACTION_APP_NAME, root_agent=self.agent, plugins=[plugin]),
             session_service=session_service or InMemorySessionService(),
         )
         self.cached = (
@@ -160,9 +163,9 @@ class ClaimPipeline:
                 nodes, evidence_retriever=retriever, faithfulness_judge=judge,
                 revision_patcher=patcher,
             )  # fmt: skip
+        plugin = TokenMeterPlugin(tiers_of(self.agents, config.fast, config.strong))
         self.runner = Runner(
-            node=self.workflow,
-            app_name=APP_NAME,
+            app=App(name=APP_NAME, root_agent=self.workflow, plugins=[plugin]),
             session_service=session_service or InMemorySessionService(),
         )
 

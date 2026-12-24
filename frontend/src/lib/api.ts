@@ -147,6 +147,31 @@ export interface Plan extends PlanLimits {
   users: number;
 }
 
+/** One kind of work's tokens on one model tier (GET /admin/usage). */
+export interface TokenUse {
+  kind: "extraction" | "claim" | "ingest_embedding" | "graph_extraction";
+  tier: "fast" | "strong" | "embedding";
+  calls: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+}
+
+export interface AccountUsage {
+  user_id: string;
+  email: string;
+  plan: string;
+  claims: number;
+  papers: number;
+  lookups: number;
+  tokens: TokenUse[];
+}
+
+/** GET /admin/usage: what each account used in one month (YYYY-MM, UTC). */
+export interface UsageReport {
+  period: string;
+  items: AccountUsage[];
+}
+
 /** GET /workers: whether a worker consumes each command queue. */
 export interface Workers {
   ingest: { running: boolean };
@@ -502,6 +527,9 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(change),
     }),
+
+  usageReport: (period: string) =>
+    request<UsageReport>(`/admin/usage?${new URLSearchParams({ period }).toString()}`),
 
   adminPlans: async (): Promise<Plan[]> => (await request<{ items: Plan[] }>("/admin/plans")).items,
 

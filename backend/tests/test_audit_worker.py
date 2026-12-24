@@ -39,6 +39,7 @@ from app.db.models import (
     Plan,
     Project,
     RevisionPatch,
+    UsageEvent,
     User,
 )
 from app.messaging.consumer import delivery_count
@@ -51,7 +52,7 @@ from app.messaging.topology import (
 )
 from app.pipeline.cache import MemoryClaimCache
 from app.pipeline.state import ClaimResult, ClaimTask
-from app.usage import counters
+from app.usage import counters, tokens
 from app.usage.gate import UsageGate
 from app.workers import audit_worker
 from app.workers.audit_worker import Pipelines, handle
@@ -898,10 +899,58 @@ async def test_a_failed_run_gives_back_the_claims_it_did_not_finish(sessions: Se
     assert await claims_used(sessions, seeded) == 1, "only the finished claim counts"
 
 
+class MeteredExtractor(FakeExtractor):
+    async def extract(self, request: ExtractionRequest) -> GroundedClaims:
+        tokens.record("fast", 1000, 200, kind="extraction")
+        return await super().extract(request)
+
+
+@dataclass
+class MeteredRunner(FakeRunner):
+    async def run(self, task: ClaimTask) -> ClaimResult:
+        tokens.record("strong", 300, 40)
+        return await super().run(task)
+
+
+async def usage_rows(sessions: Sessions) -> list[UsageEvent]:
+    async with sessions() as session:
+        return list(await session.scalars(select(UsageEvent).order_by(UsageEvent.kind)))
+
+
+async def test_a_runs_tokens_are_recorded_for_its_user(sessions: Sessions) -> None:
+    seeded = await seed(sessions)
+    run_id = await new_run(sessions, seeded)
+    claims = [claim(INDEXED, 6), claim("novak2020", 22)]
+    auditor = ChapterAuditor(sessions, MeteredExtractor(claims),
+                             lambda profile: MeteredRunner(BEHAVIOURS), RecordingPublisher(),
+                             row_wait_seconds=0.5, usage=tokens.UsageLog(sessions))  # fmt: skip
+
+    assert await auditor.audit(request_for(run_id, seeded)) is Outcome.COMPLETED
+    rows = await usage_rows(sessions)
+    assert [(r.kind, r.tier, r.calls, r.prompt_tokens, r.completion_tokens) for r in rows] == [
+        ("claim", "strong", 2, 600, 80),
+        ("extraction", "fast", 1, 1000, 200),
+    ]
+    assert {(r.user_id, r.project_id, r.audit_run_id) for r in rows} == {
+        (seeded.user, seeded.project, run_id)
+    }
+
+    # A failed run's tokens are recorded too: they were spent.
+    failed = await new_run(sessions, seeded)
+    runner = MeteredRunner(BEHAVIOURS | {"novak2020": broken})
+    auditor = ChapterAuditor(sessions, MeteredExtractor(claims), lambda profile: runner,
+                             RecordingPublisher(), row_wait_seconds=0.5,
+                             usage=tokens.UsageLog(sessions))  # fmt: skip
+    assert await auditor.audit(request_for(failed, seeded)) is Outcome.FAILED
+    assert any(r.audit_run_id == failed for r in await usage_rows(sessions))
+
+
 def test_the_benchmark_runners_count_nothing() -> None:
     """The ablation and memory runners build their ChapterAuditor without a
-    gate, so a plan's limits never change a measurement (TDD §8)."""
+    gate or usage log, so a plan's limits never change a measurement and their
+    tokens are not attributed to anyone (TDD §8)."""
     assert inspect.signature(ChapterAuditor).parameters["quota"].default is None
     for runner in ("ablation/runner.py", "memory/runner.py"):
         source = (REPO / "benchmarks/citeguard_bench" / runner).read_text()
         assert "ChapterAuditor(" in source and "quota" not in source, runner
+        assert "UsageLog" not in source and "usage=" not in source, runner

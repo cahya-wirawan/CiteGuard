@@ -2,16 +2,21 @@
 admins only, with the same rules as `python -m app.auth.admin`."""
 
 import asyncio
+import uuid
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from app.auth.admin import run as admin_run
+from app.db.models import Project, UsageCounter, UsageEvent, User
 from app.factory import create_app
 from app.settings import Settings
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from sqlalchemy import select
 from sqlalchemy.engine import URL
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 pytestmark = pytest.mark.usefixtures("clean_env")
 
@@ -244,3 +249,85 @@ def test_renaming_a_plan_moves_its_users(api: TestClient) -> None:
     assert users_by_email(api)["ada@example.org"]["plan"] == "basic"
     assert api.get("/api/v1/usage").json()["plan"] == "basic"
     assert ada
+
+
+async def add_usage(database: URL, email: str, rows: list[dict[str, object]]) -> None:
+    engine = create_async_engine(url_of(database))
+    try:
+        async with AsyncSession(engine) as session, session.begin():
+            user = await session.scalar(select(User).where(User.email == email))
+            assert user is not None
+            project = Project(
+                owner_id=user.id, title="T", lightrag_workspace=f"p{uuid.uuid4().hex}"
+            )
+            session.add(project)
+            await session.flush()
+            for row in rows:
+                if "metric" in row:
+                    session.add(UsageCounter(user_id=user.id, **row))
+                else:
+                    session.add(UsageEvent(user_id=user.id, project_id=project.id, **row))
+    finally:
+        await engine.dispose()
+
+
+def event(kind: str, tier: str, prompt: int, completion: int, when: datetime) -> dict[str, object]:
+    return {
+        "kind": kind,
+        "tier": tier,
+        "calls": 1,
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "created_at": when,
+    }
+
+
+def test_a_months_usage(api: TestClient, migrated_database: URL) -> None:
+    december = datetime(2026, 12, 10, tzinfo=UTC)
+    november = datetime(2026, 11, 30, 23, 59, tzinfo=UTC)
+    asyncio.run(
+        add_usage(
+            migrated_database,
+            "ada@example.org",
+            [
+                {"metric": "claims", "period": "2026-12", "used": 40},
+                {"metric": "lookups", "period": "2026-12-01", "used": 3},
+                {"metric": "lookups", "period": "2026-12-09", "used": 4},
+                {"metric": "claims", "period": "2026-11", "used": 99},
+                event("claim", "strong", 1000, 100, december),
+                event("claim", "strong", 500, 50, december),
+                event("extraction", "fast", 200, 20, december),
+                event("claim", "strong", 7, 7, november),
+            ],
+        )
+    )
+    asyncio.run(
+        add_usage(
+            migrated_database,
+            "bob@example.org",
+            [event("ingest_embedding", "embedding", 9000, 0, december)],
+        )
+    )
+
+    report = api.get("/api/v1/admin/usage", params={"period": "2026-12"}).json()
+    assert report["period"] == "2026-12"
+    # Most tokens first; root used nothing and is not listed.
+    assert [item["email"] for item in report["items"]] == ["bob@example.org", "ada@example.org"]
+    ada = report["items"][1]
+    assert (ada["claims"], ada["papers"], ada["lookups"], ada["plan"]) == (40, 0, 7, "standard")
+    assert ada["tokens"] == [
+        {"kind": "claim", "tier": "strong", "calls": 2, "prompt_tokens": 1500,
+         "completion_tokens": 150},
+        {"kind": "extraction", "tier": "fast", "calls": 1, "prompt_tokens": 200,
+         "completion_tokens": 20},
+    ]  # fmt: skip
+
+    november_report = api.get("/api/v1/admin/usage", params={"period": "2026-11"}).json()
+    (only,) = november_report["items"]
+    assert (only["email"], only["claims"]) == ("ada@example.org", 99)
+    assert only["tokens"][0]["prompt_tokens"] == 7
+
+    assert api.get("/api/v1/admin/usage", params={"period": "2026-13"}).status_code == 422
+    assert api.get("/api/v1/admin/usage").json()["period"] == datetime.now(UTC).strftime("%Y-%m")
+    log_in(api, "ada@example.org")
+    assert api.get("/api/v1/admin/usage").status_code == 404

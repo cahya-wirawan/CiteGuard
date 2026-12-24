@@ -54,6 +54,7 @@ from app.messaging.topology import AUDIT_CHAPTER, DELIVERY_LIMIT, declare_topolo
 from app.pipeline.cache import ClaimCache, SqlClaimCache
 from app.tracing import extract_context, instrument_agents, require_tracing
 from app.usage.gate import UsageGate
+from app.usage.tokens import UsageLog
 
 logger = logging.getLogger("app.workers.audit_worker")
 
@@ -146,6 +147,7 @@ async def run(settings: AuditSettings, config: AgentConfig, stop: asyncio.Event)
             concurrency=settings.audit_claim_concurrency,
             # Each run's claims count against its user's plan (TDD §8, W4-11).
             quota=UsageGate(sessions),
+            usage=UsageLog(sessions),
         )
         queue = topology.queues[AUDIT_CHAPTER.name]
 

@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router";
 import { expect, test } from "vitest";
 
 import { App, createQueryClient } from "@/App";
+import { recentMonths } from "@/admin/UsageReport";
 import { DEMO, installFakeApi } from "@/test/fakeApi";
 
 function renderAt(path: string) {
@@ -108,4 +109,55 @@ test("editing a plan and creating one", async () => {
   const row = await screen.findByRole("row", { name: /course/ });
   expect(within(row).getAllByText("no limit")).toHaveLength(4);
   expect(fake.plans.map((plan) => plan.name)).toEqual(["course", "standard", "unlimited"]);
+});
+
+test("the month's usage per account, with the tokens by model tier", async () => {
+  const fake = asAdmin();
+  const [thisMonth, lastMonth] = recentMonths();
+  fake.usageReports[thisMonth!] = {
+    period: thisMonth!,
+    items: [
+      {
+        user_id: "0190a3c4-0000-7000-8000-000000000002",
+        email: "grace@uni.example",
+        plan: "standard",
+        claims: 120,
+        papers: 14,
+        lookups: 3,
+        tokens: [
+          { kind: "claim", tier: "strong", calls: 90, prompt_tokens: 450000, completion_tokens: 30000 },
+          { kind: "extraction", tier: "fast", calls: 2, prompt_tokens: 12000, completion_tokens: 900 },
+          { kind: "ingest_embedding", tier: "embedding", calls: 40, prompt_tokens: 800000, completion_tokens: 0 },
+        ],
+      },
+      {
+        user_id: DEMO.id,
+        email: DEMO.email,
+        plan: "unlimited",
+        claims: 0,
+        papers: 1,
+        lookups: 0,
+        tokens: [{ kind: "graph_extraction", tier: "fast", calls: 5, prompt_tokens: 3000, completion_tokens: 1000 }],
+      },
+    ],
+  };
+  renderAt("/admin");
+  const table = await screen.findByRole("table", { name: /Usage per account/ });
+  const grace = within(table).getByRole("row", { name: /grace@uni\.example/ });
+  expect(within(grace).getByText("450,000 in, 30,000 out")).toBeInTheDocument();
+  expect(within(grace).getByText("12,000 in, 900 out")).toBeInTheDocument();
+  expect(within(grace).getByText("800,000")).toBeInTheDocument();
+  const total = within(table).getByRole("row", { name: /All accounts/ });
+  expect(within(total).getByText("15,000 in, 1,900 out")).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("Month"), { target: { value: lastMonth } });
+  expect(await screen.findByText(/^Nothing used in /)).toBeInTheDocument();
+  expect(fake.calls).toContain("GET /api/v1/admin/usage");
+});
+
+test("the months offered are the current one and the eleven before it", () => {
+  expect(recentMonths(new Date("2027-02-15T12:00:00Z"))).toEqual([
+    "2027-02", "2027-01", "2026-12", "2026-11", "2026-10", "2026-09",
+    "2026-08", "2026-07", "2026-06", "2026-05", "2026-04", "2026-03",
+  ]);
 });

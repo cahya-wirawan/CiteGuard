@@ -79,6 +79,7 @@ from app.tracing import (
     start_tracing,
     uninstrument_agents,
 )
+from app.usage.tokens import Meter, Metering, TokenCount, metering
 from app.workers.audit_worker import Pipelines, handle
 from citeguard_contracts import (
     AblationProfile,
@@ -390,6 +391,27 @@ async def test_one_claim_end_to_end_then_from_the_cache(world: World) -> None:
     assert result["cache_hit"] is True and result["verdict"]["status"] == "SUPPORTED"
     assert result["verdict"]["exact_source_quote"] == PASSAGE
     assert len(await world.cache_rows()) == 1
+
+
+async def test_the_agents_tokens_are_counted_by_kind_and_tier(world: World) -> None:
+    """The token plugin (TDD §8, "Counting usage") counts the extractor's calls as
+    `extraction` and the per-claim agents' as `claim`, each under its model's tier."""
+    extracting, retrieving = extraction(world), retrieval(world)
+    fast = scripted(
+        FAST,
+        [usage(step, 100, 10) for step in extracting] + [usage(step, 50, 5) for step in retrieving],
+    )
+    strong = scripted(STRONG, [usage(verdict(world, "SUPPORTED"), 300, 30)])
+    meter = Meter()
+    with metering(Metering(meter, "claim")):
+        code, _, err = await audit(world, fast, strong, "--cite-key", KEY)
+    assert (code, err) == (0, "")
+    n, m = len(extracting), len(retrieving)
+    assert meter.counts == {
+        ("extraction", "fast"): TokenCount(calls=n, prompt=100 * n, completion=10 * n),
+        ("claim", "fast"): TokenCount(calls=m, prompt=50 * m, completion=5 * m),
+        ("claim", "strong"): TokenCount(calls=1, prompt=300, completion=30),
+    }
 
 
 async def test_a_contradicted_number_gets_a_patch(world: World) -> None:

@@ -44,6 +44,9 @@ UserStatus = Literal["pending", "active", "suspended"]
 UserRole = Literal["user", "admin"]
 # What usage_counters count (migration 0013): claims and papers per month, lookups per day.
 UsageMetric = Literal["claims", "papers", "lookups"]
+# What a model call was for, and which model tier answered it (usage_events, 0014).
+UsageKind = Literal["extraction", "claim", "ingest_embedding", "graph_extraction"]
+ModelTier = Literal["fast", "strong", "embedding"]
 ContentType = Literal["tex", "md", "bib"]
 IngestStatus = Literal["PENDING", "INDEXED", "FAILED"]
 # A paper's knowledge graph, built after it is INDEXED (migration 0011).
@@ -412,3 +415,34 @@ class RefreshToken(UUIDv7TimestampMixin, Base):
     token_hash: Mapped[str] = mapped_column(Text, unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UsageEvent(UUIDv7TimestampMixin, Base):
+    """The tokens one audit run or paper used of one model tier for one kind of
+    work (TDD §8, "Counting usage"). The record for operators: never read to
+    enforce a limit. Attributed to the project's owner; a deleted project, run
+    or paper leaves its rows with that reference empty."""
+
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        CheckConstraint(_one_of("kind", UsageKind), name="kind"),
+        CheckConstraint(_one_of("tier", ModelTier), name="tier"),
+        CheckConstraint(
+            "calls >= 0 AND prompt_tokens >= 0 AND completion_tokens >= 0", name="counts"
+        ),
+        Index("ix_usage_events_user_id_created_at", "user_id", "created_at"),
+    )
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    project_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="SET NULL")
+    )
+    audit_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("audit_runs.id", ondelete="SET NULL")
+    )
+    paper_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("papers.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(Text)
+    tier: Mapped[str] = mapped_column(Text)
+    calls: Mapped[int]
+    prompt_tokens: Mapped[int]
+    completion_tokens: Mapped[int]
