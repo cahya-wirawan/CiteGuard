@@ -18,6 +18,7 @@ import source from "@/test/fixtures/related-work.tex?raw";
 const PROJECT = { id: report.project_id, title: "Thesis", created_at: "2026-11-30T09:00:00Z" };
 const RUN = report.run_id;
 const P = `/api/v1/projects/${PROJECT.id}`;
+const THESIS = "0190a3c4-0000-7000-b000-000000000001";
 
 function world(session: "valid" | "none" | "admin" = "valid") {
   const fake = installFakeApi({ session: session === "admin" ? "valid" : session, projects: [PROJECT] });
@@ -64,6 +65,42 @@ function world(session: "valid" | "none" | "admin" = "valid") {
     json(200, { path: report.file_path, content: source, sha256: "0".repeat(64) }),
   );
   fake.on(`GET ${P}/graph`, () => json(200, graph));
+  const chapter = (status: "COMPLETED" | "FAILED" | "RUNNING", file_path: string, n: number) => ({
+    run: {
+      id: `${RUN.slice(0, -1)}${n}`,
+      project_id: PROJECT.id,
+      status,
+      file_path,
+      section_heading: null,
+      bib_path: "references.bib",
+      ablation_profile: "full",
+      thesis_audit_id: THESIS,
+      created_at: report.created_at,
+      started_at: null,
+      completed_at: null,
+      claims_total: status === "COMPLETED" ? 4 : null,
+      error: status === "FAILED" ? "No claims left this month" : null,
+    },
+    statuses: status === "COMPLETED" ? { SUPPORTED: 2, PARTIALLY_SUPPORTED: 1, CONTRADICTED: 1 } : {},
+    patches: status === "COMPLETED" ? 2 : null,
+  });
+  fake.on(`GET ${P}/thesis-audits/${THESIS}`, () =>
+    json(200, {
+      id: THESIS,
+      project_id: PROJECT.id,
+      main_path: "thesis/main.tex",
+      bib_path: "references.bib",
+      missing_files: ["thesis/chapters/appendix.tex"],
+      created_at: report.created_at,
+      status: "RUNNING",
+      chapters: [
+        chapter("COMPLETED", "thesis/main.tex", 1),
+        chapter("FAILED", "thesis/chapters/intro.tex", 2),
+        chapter("RUNNING", "thesis/chapters/method.tex", 3),
+      ],
+      totals: { claims: 4, statuses: { SUPPORTED: 2, PARTIALLY_SUPPORTED: 1, CONTRADICTED: 1 }, patches: 2 },
+    }),
+  );
   fake.on(`GET /api/v1/audits/${RUN}/report`, () => json(200, report));
   fake.on(`GET /api/v1/audits/${RUN}/stream`, () => new Response(null, { status: 204 }));
   installFakeEventSource();
@@ -134,6 +171,11 @@ const PAGES: { name: string; path: string; ready: () => Promise<unknown>; sessio
     name: "recorded workbench",
     path: `/dev/workbench?claim=${report.claims[0]!.claim_id}`,
     ready: () => screen.findByRole("region", { name: "Revision" }),
+  },
+  {
+    name: "whole-thesis audit",
+    path: `/projects/${PROJECT.id}/thesis-audits/${THESIS}`,
+    ready: () => screen.findByRole("table", { name: /files of the thesis/i }),
   },
   {
     name: "benchmarks",

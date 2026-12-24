@@ -66,6 +66,17 @@ class UnifiedDiff(_Result):
     diff: str = Field(..., description="Unified diff, applies with `git apply`")
 
 
+class ThesisFiles(_Result):
+    """The `.tex` files of a thesis: its main file, then each file it includes with
+    `\\input`, `\\include` or `\\subfile`, in document order (W4-01)."""
+
+    main_path: str
+    files: list[str] = Field(..., description="The main file first, then the included files")
+    missing: list[str] = Field(
+        default_factory=list, description="Included files that do not exist or cannot be read"
+    )
+
+
 # --- corpus-rag-mcp ----------------------------------------------------------
 
 

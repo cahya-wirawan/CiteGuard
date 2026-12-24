@@ -30,6 +30,7 @@ from citeguard_contracts import (
     CandidateCitation,
     ExternalPaperRecord,
     RawSegment,
+    ThesisFiles,
 )
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
@@ -37,6 +38,7 @@ from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, ValidationError
 
 PARSE_TOOL: Final = "parse_latex_section"
+THESIS_TOOL: Final = "list_thesis_files"
 BIB_TOOL: Final = "resolve_bibtex_key"
 LOOKUP_TOOL: Final = "lookup_paper_by_identifier"
 SEARCH_TOOL: Final = "search_candidate_citations"
@@ -254,3 +256,20 @@ async def look_up(academic: McpServer, request: LookupRequest) -> LookupResult:
                 )  # fmt: skip
             return _result(record, "title")
     return LookupResult(found=False)
+
+
+async def thesis_files(latex: McpServer, project_id: str, main_path: str) -> ThesisFiles:
+    """The main file and the files it includes, in document order (W4-01): latex-mcp
+    follows `\\input`, `\\include` and `\\subfile`. Raises DiscoveryError."""
+    result = (
+        await latex.call(
+            [(THESIS_TOOL, {"project_id": project_id, "main_path": main_path})],
+            {PROJECT_HEADER: project_id},
+        )
+    )[0]
+    if result.is_error:
+        raise DiscoveryError(error_text(result))
+    try:
+        return ThesisFiles.model_validate(structured(result))
+    except ValidationError as error:
+        raise DiscoveryError(f"{THESIS_TOOL} returned a malformed list") from error

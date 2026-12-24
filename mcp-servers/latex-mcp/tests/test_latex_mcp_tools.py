@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from latex_mcp import includes
 from latex_mcp.server import build_server
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -399,6 +400,7 @@ async def test_tools_are_listed_as_read_only(client: Client[Any]) -> None:
         "resolve_bibtex_key",
         "read_latex_lines",
         "generate_latex_diff",
+        "list_thesis_files",
     }
     for tool in tools.values():
         assert tool.annotations is not None and tool.annotations.read_only_hint is True
@@ -480,3 +482,100 @@ async def test_without_an_uploads_root_uploads_is_an_ordinary_directory(
         projects_root / PROJECT_ID / CHAPTER, projects_root / PROJECT_ID / "uploads" / "x.tex"
     )
     assert await call(client, "parse_latex_section", file_path="uploads/x.tex")
+
+
+# --- list_thesis_files (W4-01) --------------------------------------------------
+
+MAIN = r"""\documentclass{book}
+\usepackage{graphicx}
+\begin{document}
+\include{front/titlepage}
+\input{chapters/intro}   % the introduction
+% \input{chapters/draft}
+\input chapters/method
+\includegraphics{figures/plot}
+\input{figures/diagram.tikz}
+\subfile{chapters/results}
+\begin{verbatim}
+\input{chapters/example}
+\end{verbatim}
+\input{chapters/missing}
+\input{chapters/intro}
+\end{document}
+"""
+
+
+def thesis(root: Path) -> None:
+    files = {
+        "main.tex": MAIN,
+        "front/titlepage.tex": "Title\n",
+        # Names are relative to the main file's directory, also in an included file.
+        "chapters/intro.tex": "Intro \\cite{a}.\n\\input{chapters/background}\n",
+        "chapters/background.tex": "Background.\n\\input{chapters/intro}\n",  # a cycle
+        "chapters/method.tex": "Method.\n",
+        "chapters/results.tex": "Results.\n",
+        "chapters/draft.tex": "Commented out.\n",
+        "chapters/example.tex": "Only in a listing.\n",
+    }
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+
+
+async def test_a_thesis_lists_its_included_files_in_order(
+    client: Client[Any], project_dir: Path
+) -> None:
+    thesis(project_dir / "thesis")
+    listed = await call(client, "list_thesis_files", main_path="thesis/main.tex")
+    assert listed == {
+        "main_path": "thesis/main.tex",
+        "files": [
+            "thesis/main.tex",
+            "thesis/front/titlepage.tex",
+            "thesis/chapters/intro.tex",
+            "thesis/chapters/background.tex",
+            "thesis/chapters/method.tex",
+            "thesis/chapters/results.tex",
+        ],
+        "missing": ["thesis/chapters/missing.tex"],
+    }
+
+
+async def test_a_thesis_in_an_upload(tmp_path: Path, projects_root: Path) -> None:
+    uploads, version = _uploads(tmp_path)
+    thesis(version)
+    async with Client(build_server("token", projects_root, uploads)) as c:
+        listed = await call(c, "list_thesis_files", main_path="uploads/20261205-120000/main.tex")
+    assert listed["files"][:3] == [
+        "uploads/20261205-120000/main.tex",
+        "uploads/20261205-120000/front/titlepage.tex",
+        "uploads/20261205-120000/chapters/intro.tex",
+    ]
+
+
+async def test_included_names_cannot_leave_the_project(
+    client: Client[Any], project_dir: Path
+) -> None:
+    (project_dir / "main.tex").write_text("\\input{../../etc/passwd}\n\\input{/etc/hosts}\n")
+    listed = await call(client, "list_thesis_files", main_path="main.tex")
+    assert listed["files"] == ["main.tex"]
+    assert listed["missing"] == ["../../etc/passwd.tex", "/etc/hosts.tex"]
+    with pytest.raises(ToolError, match="must end in .tex"):
+        await call(client, "list_thesis_files", main_path="references.bib")
+
+
+def test_include_commands() -> None:
+    names = list(includes.included_names(MAIN))
+    assert names == [
+        ("include", "front/titlepage"),
+        ("input", "chapters/intro"),
+        ("input", "chapters/method"),
+        ("input", "figures/diagram.tikz"),
+        ("subfile", "chapters/results"),
+        ("input", "chapters/missing"),
+        ("input", "chapters/intro"),
+    ]
+    assert includes.file_name("input", "figures/diagram.tikz") is None
+    assert includes.file_name("input", "a/b.tex") == "a/b.tex"
+    assert includes.file_name("include", "a/b") == "a/b.tex"
+    assert includes.strip_comments("a \\% b % c\nd") == "a \\% b \nd"

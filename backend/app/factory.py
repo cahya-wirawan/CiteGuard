@@ -23,6 +23,7 @@ from app.api import (
     papers,
     patches,
     projects,
+    thesis_audits,
     usage,
     workers,
 )
@@ -112,6 +113,7 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     v1.include_router(papers.router)
     v1.include_router(discovery.router)
     v1.include_router(audits.router)
+    v1.include_router(thesis_audits.router)
     v1.include_router(files.router)
     v1.include_router(patches.router)
     v1.include_router(memories.router)

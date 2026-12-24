@@ -251,6 +251,26 @@ class AuditRun(UUIDv7TimestampMixin, Base):
     metrics_summary: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The whole-thesis audit this run is one chapter of (0015); None for a single run.
+    thesis_audit_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("thesis_audits.id", ondelete="CASCADE"), index=True
+    )
+
+
+class ThesisAudit(UUIDv7TimestampMixin, Base):
+    """A whole thesis audited at once (W4-01): one `audit_runs` row per file the
+    main file includes, in document order (the runs' IDs sort that way)."""
+
+    __tablename__ = "thesis_audits"
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), index=True
+    )
+    triggered_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    main_path: Mapped[str] = mapped_column(Text)
+    bib_path: Mapped[str | None] = mapped_column(Text)
+    # Files the main file includes that latex-mcp could not read.
+    missing_files: Mapped[list[str]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
 
 
 class ClaimAudit(UUIDv7TimestampMixin, Base):

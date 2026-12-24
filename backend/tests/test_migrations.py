@@ -38,6 +38,7 @@ TABLES = {
     "plans",
     "usage_counters",
     "usage_events",
+    "thesis_audits",
 }
 
 

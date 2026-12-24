@@ -26,6 +26,7 @@ from app.db.models import (
     Project,
     RefreshToken,
     RevisionPatch,
+    ThesisAudit,
     ThesisFile,
     UsageCounter,
     UsageEvent,
@@ -45,6 +46,7 @@ from app.db.repositories import (
     RefreshTokenRepository,
     Repository,
     RevisionPatchRepository,
+    ThesisAuditRepository,
     ThesisFileRepository,
     UsageCounterRepository,
     UsageEventRepository,
@@ -166,6 +168,16 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             title="Second thesis",
             lightrag_workspace="ws-2",
             settings={"max_concurrency": 4},
+        ),
+    ),
+    "thesis_audits": (
+        ThesisAuditRepository,
+        lambda g: ThesisAudit(
+            project_id=g.project.id,
+            triggered_by=g.user.id,
+            main_path="main.tex",
+            bib_path="references.bib",
+            missing_files=["chapters/appendix.tex"],
         ),
     ),
     "thesis_files": (

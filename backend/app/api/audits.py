@@ -63,7 +63,7 @@ from app.db.repositories import (
     ClaimAuditRepository,
     RevisionPatchRepository,
 )
-from app.messaging.broker import Broker, BrokerUnavailable
+from app.messaging.broker import Broker, BrokerUnavailable, Publisher
 from app.messaging.progress import ProgressInbox, subscribe_progress
 from app.tracing import Tracing, current_trace_id, trace_attributes
 from app.usage import counters
@@ -115,6 +115,9 @@ class AuditRunOut(BaseModel):
     section_heading: str | None
     bib_path: str | None
     ablation_profile: AblationProfile
+    thesis_audit_id: uuid.UUID | None = Field(
+        default=None, description="The whole-thesis audit this run is one chapter of"
+    )
     created_at: AwareDatetime
 
 
@@ -140,6 +143,7 @@ def run_out(run: AuditRun) -> AuditRunOut:
         section_heading=run.section_heading,
         bib_path=run.bib_path,
         ablation_profile=AblationProfile(run.ablation_profile),
+        thesis_audit_id=run.thesis_audit_id,
         created_at=run.created_at,
     )
 
@@ -192,6 +196,68 @@ async def check_audit_limits(db: SessionDep, user: CurrentUser) -> None:
             )
 
 
+async def queue_runs(
+    db: SessionDep,
+    publisher: Publisher,
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    file_paths: Sequence[str],
+    section_heading: str | None,
+    bib_path: str | None,
+    thesis_audit_id: uuid.UUID | None = None,
+) -> list[AuditRun]:
+    """Adds one `QUEUED` run per file and publishes their commands, in order; the
+    caller commits. Raises `503 broker_unavailable` when a command cannot be
+    published: the caller's transaction is then rolled back, and a worker that got
+    an earlier command finds no row and drops it."""
+    runs = [
+        AuditRun(
+            id=generate_uuidv7(),
+            project_id=project_id,
+            triggered_by=user_id,
+            status="QUEUED",
+            file_path=file_path,
+            section_heading=section_heading,
+            bib_path=bib_path,
+            ablation_profile=AblationProfile.FULL.value,
+            thesis_audit_id=thesis_audit_id,
+            # This request's span is the root of the audit's trace (W3-02).
+            otel_trace_id=current_trace_id(),
+        )
+        for file_path in file_paths
+    ]
+    await AuditRunRepository(db).add_all(runs)
+    for run in runs:
+        command = AuditChapterRequested(
+            audit_run_id=run.id,
+            project_id=project_id,
+            file_path=run.file_path,
+            section_heading=run.section_heading,
+            bib_path=run.bib_path,
+            ablation_profile=AblationProfile.FULL,
+            requested_at=datetime.now(UTC),
+        )
+        # The trace's attributes go on this span and, as baggage in the message's
+        # headers, to the worker (TDD §10.2).
+        with trace_attributes(
+            user_id=str(user_id),
+            session_id=str(project_id),
+            metadata={
+                "audit_run_id": str(run.id),
+                "project_id": str(project_id),
+                "ablation_profile": AblationProfile.FULL.value,
+            },
+            tags=[f"profile:{AblationProfile.FULL.value}"],
+        ):
+            try:
+                await publisher.publish(command, message_id=str(run.id))
+            except BrokerUnavailable:
+                raise ApiError(
+                    503, "broker_unavailable", "The audit could not be queued; try again later."
+                ) from None
+    return runs
+
+
 @router.post(
     "/projects/{project_id}/audits",
     status_code=202,
@@ -217,46 +283,9 @@ async def create_audit(
     if await chapter_exists(settings, str(project.id), body.file_path) is False:
         raise ApiError(422, "chapter_not_found", f"No such file in the project: {body.file_path}")
     await check_audit_limits(db, user)
-    run = AuditRun(
-        id=generate_uuidv7(),
-        project_id=project.id,
-        triggered_by=user.id,
-        status="QUEUED",
-        file_path=body.file_path,
-        section_heading=body.section_heading,
-        bib_path=body.bib_path,
-        ablation_profile=AblationProfile.FULL.value,
-        # This request's span is the root of the audit's trace (W3-02).
-        otel_trace_id=current_trace_id(),
+    (run,) = await queue_runs(
+        db, publisher, project.id, user.id, [body.file_path], body.section_heading, body.bib_path
     )
-    await AuditRunRepository(db).add(run)
-    command = AuditChapterRequested(
-        audit_run_id=run.id,
-        project_id=project.id,
-        file_path=run.file_path,
-        section_heading=run.section_heading,
-        bib_path=run.bib_path,
-        ablation_profile=AblationProfile.FULL,
-        requested_at=datetime.now(UTC),
-    )
-    # The trace's attributes go on this span and, as baggage in the message's
-    # headers, to the worker (TDD §10.2).
-    with trace_attributes(
-        user_id=str(user.id),
-        session_id=str(project.id),
-        metadata={
-            "audit_run_id": str(run.id),
-            "project_id": str(project.id),
-            "ablation_profile": AblationProfile.FULL.value,
-        },
-        tags=[f"profile:{AblationProfile.FULL.value}"],
-    ):
-        try:
-            await publisher.publish(command, message_id=str(run.id))
-        except BrokerUnavailable:
-            raise ApiError(
-                503, "broker_unavailable", "The audit could not be queued; try again later."
-            ) from None
     await db.commit()
     await db.refresh(run)
     response.headers["Location"] = request.url_for("get_audit_report", run_id=run.id).path
