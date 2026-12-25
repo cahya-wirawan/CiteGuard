@@ -132,6 +132,7 @@ function Accounts({ me }: { me: string }) {
                 <th scope="col" className="px-3 py-2 font-medium">Plan</th>
                 <th scope="col" className="px-3 py-2 font-medium">Usage</th>
                 <th scope="col" className="px-3 py-2 font-medium">Joined</th>
+                <th scope="col" className="px-3 py-2 font-medium">Last active</th>
                 <th scope="col" className="px-3 py-2 font-medium">
                   <span className="sr-only">Actions</span>
                 </th>
@@ -242,6 +243,18 @@ function AccountRow({
       </td>
       <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
         {dateFormat.format(new Date(account.created_at))}
+      </td>
+      <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground">
+        {account.last_seen_at ? (
+          <>
+            <div>{dateFormat.format(new Date(account.last_seen_at))}</div>
+            {account.last_login_at && (
+              <div className="text-xs">logged in {dateFormat.format(new Date(account.last_login_at))}</div>
+            )}
+          </>
+        ) : (
+          "Never"
+        )}
       </td>
       <td className="px-3 py-2.5">
         {isMe ? null : confirming ? (

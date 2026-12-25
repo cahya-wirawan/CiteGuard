@@ -6,6 +6,10 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+### Added
+
+- When each account was last active (W4-11; TDD §8, "Routes"). The Administration page has a **Last active** column with the date of the account's last activity and, under it, its last login, or **Never**, so unused and old test accounts are easy to find. `GET /admin/users` returns them as `last_login_at`, set when the user logs in or registers, and `last_seen_at`, also set when a session is refreshed (so within 15 minutes of real use). `python -m app.auth.admin list` prints the last activity as its last column. Migration `0016` adds both columns to `users`; existing accounts show **Never** until their next login or refresh.
+
 ## [0.4.0] - 2026-12-25
 
 ### Added

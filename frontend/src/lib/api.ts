@@ -115,6 +115,10 @@ export interface AdminAccount {
   role: User["role"];
   plan: string;
   created_at: string;
+  /** Last login or registration; null if never. */
+  last_login_at: string | null;
+  /** Last use of one of the account's sessions, within 15 minutes; null if never. */
+  last_seen_at: string | null;
   /** Claims and papers this month, lookups today (UTC). */
   usage: { claims: number; papers: number; lookups: number };
 }

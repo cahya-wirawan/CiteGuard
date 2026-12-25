@@ -8,6 +8,10 @@ Two HTTP-only cookies:
 
 Presenting a refresh token that was already revoked means it was copied or
 the client raced itself; every session of that user is then revoked.
+
+A new session records the user's `last_login_at` and `last_seen_at`; a refresh
+only `last_seen_at`, which therefore lags real use by at most the access
+token's 15 minutes.
 """
 
 import uuid
@@ -15,6 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from fastapi import Response
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.tokens import (
@@ -24,7 +29,7 @@ from app.auth.tokens import (
     hash_refresh_token,
     new_refresh_token,
 )
-from app.db.models import RefreshToken
+from app.db.models import RefreshToken, User
 from app.db.repositories import RefreshTokenRepository
 
 ACCESS_COOKIE = "access_token"
@@ -43,13 +48,21 @@ class RefreshRejected(Exception):
     """The refresh token is unknown, expired or revoked."""
 
 
-async def issue(db: AsyncSession, tokens: TokenService, user_id: uuid.UUID) -> IssuedSession:
+async def issue(
+    db: AsyncSession, tokens: TokenService, user_id: uuid.UUID, *, login: bool = True
+) -> IssuedSession:
+    """A new session; `login=False` for a refresh, which is not a login."""
+    now = datetime.now(UTC)
+    seen: dict[str, datetime] = {"last_seen_at": now}
+    if login:
+        seen["last_login_at"] = now
+    await db.execute(update(User).where(User.id == user_id).values(**seen))
     refresh = new_refresh_token()
     await RefreshTokenRepository(db).add(
         RefreshToken(
             user_id=user_id,
             token_hash=hash_refresh_token(refresh),
-            expires_at=datetime.now(UTC) + REFRESH_TOKEN_TTL,
+            expires_at=now + REFRESH_TOKEN_TTL,
         )
     )
     return IssuedSession(user_id, tokens.create_access_token(user_id), refresh)
@@ -70,7 +83,7 @@ async def rotate(db: AsyncSession, tokens: TokenService, refresh: str) -> Issued
     if stored.expires_at <= datetime.now(UTC):
         raise RefreshRejected("refresh token expired")
     await repository.revoke(stored.id)
-    return await issue(db, tokens, stored.user_id)
+    return await issue(db, tokens, stored.user_id, login=False)
 
 
 async def revoke(db: AsyncSession, refresh: str) -> None:

@@ -104,6 +104,9 @@ def test_the_user_list(api: TestClient) -> None:
     assert first["role"] == "admin"
     assert first["plan"] == "standard"
     assert first["usage"] == {"claims": 0, "papers": 0, "lookups": 0}
+    # Each registered, so each has logged in once.
+    assert first["last_login_at"] is not None
+    assert first["last_seen_at"] == first["last_login_at"]
 
     api.post("/api/v1/projects", json={"title": "Thesis"})
     page = api.get("/api/v1/admin/users", params={"limit": 1, "offset": 1}).json()

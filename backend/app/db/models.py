@@ -94,6 +94,10 @@ class User(UUIDv7TimestampMixin, Base):
     plan: Mapped[str] = mapped_column(
         ForeignKey("plans.name", onupdate="CASCADE"), server_default=text("'standard'")
     )
+    # When the user last logged in or registered, and when a session of theirs was
+    # last used: set by `app.auth.sessions` (migration 0016). Empty until then.
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 # Limit columns of `plans`; NULL means no limit.

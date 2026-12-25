@@ -129,6 +129,8 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             status="pending",
             role="admin",
             plan="unlimited",
+            last_login_at=datetime(2026, 12, 20, 9, 0, tzinfo=UTC),
+            last_seen_at=datetime(2026, 12, 21, 9, 0, tzinfo=UTC),
         ),
     ),
     "plans": (

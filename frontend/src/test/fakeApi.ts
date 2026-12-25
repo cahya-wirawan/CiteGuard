@@ -75,6 +75,8 @@ export const ACCOUNTS: AdminAccount[] = [
     role: "user",
     plan: "standard",
     created_at: "2026-12-20T09:00:00Z",
+    last_login_at: "2026-12-20T09:00:00Z",
+    last_seen_at: "2026-12-20T09:00:00Z",
     usage: { claims: 0, papers: 0, lookups: 0 },
   },
   {
@@ -86,6 +88,8 @@ export const ACCOUNTS: AdminAccount[] = [
     role: "user",
     plan: "standard",
     created_at: "2026-12-10T09:00:00Z",
+    last_login_at: "2026-12-12T08:30:00Z",
+    last_seen_at: "2026-12-14T16:45:00Z",
     usage: { claims: 120, papers: 14, lookups: 3 },
   },
   {
@@ -97,6 +101,8 @@ export const ACCOUNTS: AdminAccount[] = [
     role: "admin",
     plan: "unlimited",
     created_at: "2026-12-01T09:00:00Z",
+    last_login_at: null,
+    last_seen_at: null,
     usage: { claims: 0, papers: 0, lookups: 0 },
   },
 ];

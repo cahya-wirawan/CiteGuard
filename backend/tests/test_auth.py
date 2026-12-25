@@ -298,6 +298,32 @@ async def test_expired_refresh_token_is_rejected(
             await auth_sessions.rotate(db, tokens, issued.refresh_token)
 
 
+async def test_a_login_and_a_refresh_record_when_the_user_was_last_there(
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    tokens = TokenService(SECRET)
+    async with sessions() as db:
+        user = await UserRepository(db).add(User(email="l@example.org", auth_provider="dev_local"))
+        await db.commit()
+        assert user.last_login_at is None and user.last_seen_at is None
+        issued = await auth_sessions.issue(db, tokens, user.id)
+        await db.commit()
+    async with sessions() as db:
+        logged_in = await UserRepository(db).get(user.id)
+        assert logged_in is not None and logged_in.last_login_at is not None
+        assert logged_in.last_seen_at == logged_in.last_login_at
+        first_login = logged_in.last_login_at
+    async with sessions() as db:
+        await auth_sessions.rotate(db, tokens, issued.refresh_token)
+        await db.commit()
+    async with sessions() as db:
+        refreshed = await UserRepository(db).get(user.id)
+        assert refreshed is not None and refreshed.last_seen_at is not None
+        # A refresh is activity, not a login.
+        assert refreshed.last_login_at == first_login
+        assert refreshed.last_seen_at > first_login
+
+
 def test_logout_revokes_and_clears(client: TestClient) -> None:
     register(client)
     refresh = client.cookies.get("refresh_token") or ""

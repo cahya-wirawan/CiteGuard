@@ -52,6 +52,7 @@ async def run(
                 users = await UserRepository(db).list_by_status(status)
                 lines = [
                     f"{u.email}\t{u.status}\t{u.role}\t{u.plan}\t{u.created_at:%Y-%m-%d}"
+                    f"\t{f'{u.last_seen_at:%Y-%m-%d}' if u.last_seen_at else 'never'}"
                     for u in users
                 ]
                 return "\n".join(lines) if lines else "No accounts."

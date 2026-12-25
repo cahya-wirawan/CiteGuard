@@ -63,6 +63,16 @@ test("suspending asks first, and the admin's own row has no actions", async () =
   expect(within(me).queryByRole("button")).not.toBeInTheDocument();
 });
 
+test("each account shows when it was last active", async () => {
+  asAdmin();
+  renderAt("/admin");
+  const date = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+  const grace = await rowOf("grace@uni.example");
+  expect(within(grace).getByText(date.format(new Date("2026-12-14T16:45:00Z")))).toBeInTheDocument();
+  expect(within(grace).getByText(`logged in ${date.format(new Date("2026-12-12T08:30:00Z"))}`)).toBeInTheDocument();
+  expect(within(await rowOf(DEMO.email)).getByText("Never")).toBeInTheDocument();
+});
+
 test("the filter shows only the accounts waiting for approval", async () => {
   asAdmin();
   renderAt("/admin");
