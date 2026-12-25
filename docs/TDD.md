@@ -909,6 +909,17 @@ A refused Google login redirects to `FRONTEND_URL/login?error=signup_closed`; a 
 
 **The first admin** is made from the command line, not from a variable, so a leaked environment cannot create one: `python -m app.auth.admin promote <email>` (also `demote`, `activate`, `suspend`, and `list [--status …]`; README, "Managing accounts"). It works on an existing account, so the person logs in once first; only an active account can be promoted, so under `approval` it is activated first. The last active admin can be neither demoted nor suspended: the active admins are locked (`SELECT … FOR UPDATE`) while the change is checked, the command exits with status 1, and the administration routes answer `409 last_admin`. Those routes also refuse an admin's change to their own status or role (`409 own_account`), so nobody locks themselves out from the page; as a consequence the admin making a change is always a second active admin, and `last_admin` is reached only from the command line.
 
+#### Login throttling
+
+**As implemented (W4-11):** `app/auth/throttle.py`, used by `POST /auth/dev/login`; tests in `backend/tests/test_auth.py`.
+
+After 5 wrong passwords for one email address within 15 minutes, the dev login answers `429 too_many_attempts` for that address. It also gives a `Retry-After` header, and the detail says how many minutes to wait. The answer is the same even when the right password is sent, until the oldest of the five failures is 15 minutes old. A successful login clears the address's failures.
+
+- **Unknown addresses** are counted like known ones, so the answer does not reveal which addresses have accounts.
+- **Keyed by email address, not client address.** Behind a proxy that hides clients, every client would share one limit. Rootless Podman's port forwarding is one such proxy: on the public deployment the outer proxy sees every visitor from one internal address.
+- **Kept in the API process.** Compose runs one API process, so the limit holds for the whole site. A restart clears it. At most 10,000 addresses are kept, the least recently failed dropped first.
+- **Google login** (`AUTH_MODE=prod`) has no password and is not throttled. The sign-up policy above decides who gets an account there.
+
 #### Plans and limits
 
 **As implemented (W4-11):** migration `0013`, `app/usage/` (`counters.py`: periods, the locked counters and the checks' helpers; `gate.py`: the claim reservation; `plans.py`: changing plans), `app/api/usage.py`; tests in `backend/tests/test_usage.py` and, for the reservation, `backend/tests/test_audit_worker.py`.

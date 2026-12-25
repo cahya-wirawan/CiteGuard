@@ -193,7 +193,7 @@ Reference PDFs and external abstracts are treated as untrusted input, since a pa
 
 | | `dev` | `prod` |
 | :--- | :--- | :--- |
-| Login | Email and password (Argon2id) | Google OAuth 2.0 with PKCE |
+| Login | Email and password (Argon2id); after 5 wrong passwords in 15 minutes an address is refused for a while | Google OAuth 2.0 with PKCE |
 | Routes mounted | `/auth/dev/*` | `/auth/google/*` |
 | Safety gate | App refuses to start if `ENVIRONMENT=production` | Requires Google client credentials and a 256-bit JWT secret |
 

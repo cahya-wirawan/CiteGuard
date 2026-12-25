@@ -9,6 +9,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 
 - When each account was last active (W4-11; TDD §8, "Routes"). The Administration page has a **Last active** column with the date of the account's last activity and, under it, its last login, or **Never**, so unused and old test accounts are easy to find. `GET /admin/users` returns them as `last_login_at`, set when the user logs in or registers, and `last_seen_at`, also set when a session is refreshed (so within 15 minutes of real use). `python -m app.auth.admin list` prints the last activity as its last column. Migration `0016` adds both columns to `users`; existing accounts show **Never** until their next login or refresh.
+- Login throttling for password accounts (W4-11; TDD §8, "Login throttling"). After 5 wrong passwords for one email address within 15 minutes, `POST /auth/dev/login` answers `429 too_many_attempts` with `Retry-After` for that address, also for the right password. The login page shows how many minutes to wait. A successful login clears the count. Unknown addresses are counted the same way, and the record lives in the API process. Google login is not affected.
 
 ## [0.4.0] - 2026-12-25
 

@@ -1,11 +1,15 @@
 """AUTH_MODE=dev: local email and password accounts, hashed with Argon2id.
 
 POST /api/v1/auth/dev/register and /login. Both start a cookie session.
+Repeated wrong passwords for one address are refused for a while with
+429 `too_many_attempts` (`app.auth.throttle`).
 Registration follows the sign-up policy (`app.auth.signup`): under
 `SIGNUP_MODE=approval` the new account is pending, and an email that
 `allowlist` does not list is refused with 403 `signup_closed`.
 The settings refuse this mode when ENVIRONMENT=production.
 """
+
+import math
 
 from fastapi import APIRouter, FastAPI, Response
 from pydantic import BaseModel, Field
@@ -18,6 +22,7 @@ from app.auth.deps import Email, TokensDep
 from app.auth.passwords import hash_password, needs_rehash, verify_password
 from app.auth.signup import SignupClosed, SignupPolicy
 from app.auth.strategies import AuthConfig, UserOut
+from app.auth.throttle import LoginThrottle
 from app.db.models import User
 from app.db.repositories import UserRepository
 from app.settings import Settings
@@ -41,6 +46,7 @@ class DevPasswordStrategy:
     def __init__(self, settings: Settings) -> None:
         self.secure = settings.environment == "production"
         self.signup = SignupPolicy(settings.signup_policy, settings.signup_allowlist)
+        self.throttle = LoginThrottle()
 
     def config(self) -> AuthConfig:
         return AuthConfig(auth_mode="dev", login_url="/api/v1/auth/dev/login")
@@ -89,10 +95,22 @@ class DevPasswordStrategy:
         async def login(
             body: Credentials, response: Response, db: SessionDep, tokens: TokensDep
         ) -> UserOut:
+            wait = self.throttle.retry_after(body.email)
+            if wait is not None:
+                minutes = math.ceil(wait / 60)
+                raise ApiError(
+                    429,
+                    "too_many_attempts",
+                    "Too many wrong passwords for this email address. Try again in "
+                    f"{minutes} {'minute' if minutes == 1 else 'minutes'}.",
+                    headers={"Retry-After": str(wait)},
+                )
             user = await UserRepository(db).get_by_email(body.email)
             # verify_password runs even for an unknown email, so timing reveals nothing.
             if not verify_password(user.password_hash if user else None, body.password):
+                self.throttle.failed(body.email)
                 raise ApiError(401, "invalid_credentials", "Wrong email or password.")
+            self.throttle.succeeded(body.email)
             assert user is not None and user.password_hash is not None
             if needs_rehash(user.password_hash):
                 user.password_hash = hash_password(body.password)
