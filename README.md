@@ -280,6 +280,13 @@ docker compose exec backend-api python -m app.auth.admin set-plan ada@example.or
 
 `plan` changes only the limits it is given, and creates the plan if it does not exist (with no other limits); `none` removes a limit. A change applies at once, also to what was used this month. `list` shows each account's plan.
 
+**A budget on the LiteLLM server as a backstop.** The workers send each user's ID (the account's UUID, never the email) as LiteLLM's `user` field with every model call of that user's audits and papers. On the LiteLLM server you can therefore cap each user's spend, in case CiteGuard's own limits miss something:
+
+- **A default for everyone:** create a budget with `/budget/new` and set `litellm_settings.max_end_user_budget_id` to its ID.
+- **One user:** use `/customer/new` or `/customer/update` with the user's ID. The ID is the `id` the Administration page's API returns.
+
+A refused call fails the audit run or the paper like any other model error. It is not retried. The server's spend logs show the same IDs as "end user".
+
 ## Observability
 
 API requests, queue handoffs, agent steps and tool calls share one OpenTelemetry trace per audit, exported to LangFuse by the API, the audit worker and the MCP servers. Without LangFuse keys, every service runs without tracing. The workbench's telemetry drawer shows each claim's agent steps, tokens and cache hits from the progress stream, and links to the trace. Trace context crosses RabbitMQ in the message properties. Spans record token counts, cache hits, retrieval scores and judge retry counts. Evaluation runs attach scores such as `verdict_exact_match` and `quote_groundedness`.

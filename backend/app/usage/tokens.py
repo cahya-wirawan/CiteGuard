@@ -18,6 +18,11 @@ right meter current around each of its calls itself (`app.graph.lightrag_index`)
 
 Model calls made by the MCP servers (the query embedding and LightRAG's keyword
 extraction in `corpus-rag-mcp`) happen in another process and are not counted.
+
+The recording also knows whose work it is: `current_user()` is the user's ID,
+which the same clients send to the LiteLLM server as its `user` field (TDD §8,
+"LiteLLM backstop"), so the server can count spend per user and enforce its
+own budgets. The ID is the account's UUID, never its email address.
 """
 
 import contextlib
@@ -57,10 +62,12 @@ class Meter:
 
 @dataclass(frozen=True)
 class Metering:
-    """The current meter and the kind of work its calls are, unless a call says."""
+    """The current meter, the kind of work its calls are unless a call says, and
+    the user the work is for."""
 
     meter: Meter
     kind: UsageKind
+    user_id: uuid.UUID | None = None
 
 
 _current: ContextVar[Metering | None] = ContextVar("citeguard_metering", default=None)
@@ -78,6 +85,13 @@ def metering(scope: Metering | None) -> Iterator[None]:
         yield
     finally:
         _current.reset(token)
+
+
+def current_user() -> str | None:
+    """The ID of the user the current work is for, for LiteLLM's `user` field;
+    None outside a recording."""
+    scope = _current.get()
+    return str(scope.user_id) if scope is not None and scope.user_id is not None else None
 
 
 def record(
@@ -109,11 +123,23 @@ class UsageLog:
         project's owner. Writing never raises: a failure is logged, and the
         work's own result stands."""
         meter = Meter()
+        if user_id is None:
+            user_id = await self._owner(project_id)
         try:
-            with metering(Metering(meter, kind)):
+            with metering(Metering(meter, kind, user_id)):
                 yield meter
         finally:
             await self._write(meter, project_id, user_id, audit_run_id, paper_id)
+
+    async def _owner(self, project_id: uuid.UUID) -> uuid.UUID | None:
+        try:
+            async with self.sessions() as session:
+                return await session.scalar(
+                    select(Project.owner_id).where(Project.id == project_id)
+                )
+        except Exception:
+            logger.exception("could not look up the owner of project %s", project_id)
+            return None
 
     async def _write(
         self,

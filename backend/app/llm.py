@@ -67,6 +67,16 @@ def _is_transient(status: int) -> bool:
     return status in (408, 429) or status >= 500
 
 
+def budget_exceeded(response: httpx.Response) -> bool:
+    """LiteLLM refused the call because a budget is used up (`budget_exceeded`,
+    TDD §8). Final whatever its status, also a 429: waiting does not help."""
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        return False
+    return isinstance(error, dict) and error.get("type") == "budget_exceeded"
+
+
 def _retry_after(response: httpx.Response) -> float | None:
     try:
         seconds = float(response.headers.get("Retry-After", ""))
@@ -102,6 +112,9 @@ class LiteLlmChat:
         temperature: float | None = None,
     ) -> str:
         body: dict[str, Any] = {"model": self.model, "messages": list(messages)}
+        user = tokens.current_user()
+        if user is not None:
+            body["user"] = user  # the LiteLLM backstop (TDD §8)
         if response_format is not None:
             body["response_format"] = dict(response_format)
         if temperature is not None:
@@ -134,6 +147,8 @@ class LiteLlmChat:
         if response.status_code != 200:
             # The body may echo the prompt; only the status is reported.
             message = f"completion request answered HTTP {response.status_code}"
+            if budget_exceeded(response):
+                raise ChatError(f"{message}: the LiteLLM server's budget is used up")
             if _is_transient(response.status_code):
                 raise _Transient(message, _retry_after(response))
             raise ChatError(message)

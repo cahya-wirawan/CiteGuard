@@ -872,7 +872,7 @@ Authorization is enforced on every FastAPI dependency (`require_project_owner`) 
 
 ### User Management and Usage Limits (W4-11; accounts and limits implemented, the rest planned)
 
-**Status.** Implemented: "Accounts" below (status, role, the sign-up policy and `python -m app.auth.admin`), its two variables and the frontend's account pages; plans and limits, the usage counters, every check in "Where each limit is checked", `GET /usage`, the usage panel and the admin commands for plans; the administration routes for accounts and plans and the `/admin` page; `usage_events` (the token record) and `GET /admin/usage` with the page's usage section. Planned: the LiteLLM backstop. As each part is implemented, its routes move into the table of §7.1, its tables into §6.1 and its variables into §11.3, `.env.example` and the README.
+**Status.** Implemented: "Accounts" below (status, role, the sign-up policy and `python -m app.auth.admin`), its two variables and the frontend's account pages; plans and limits, the usage counters, every check in "Where each limit is checked", `GET /usage`, the usage panel and the admin commands for plans; the administration routes for accounts and plans and the `/admin` page; `usage_events` (the token record) and `GET /admin/usage` with the page's usage section; the LiteLLM backstop. As each part is implemented, its routes move into the table of §7.1, its tables into §6.1 and its variables into §11.3, `.env.example` and the README.
 
 **The gap it closes.** In prod mode any Google account with a verified email gets an account on first login, and nothing limits what an account spends. Every audit and every paper ingestion calls the group's LiteLLM server, so anyone who can sign in can spend its budget (`docs/THREAT_MODEL.md`, "A user spends the LiteLLM budget"). This section adds three things: who may use a deployment, how much each user may use it, and who administers both.
 
@@ -988,7 +988,18 @@ Admins see accounts and usage, never another user's projects, files, papers or r
 
 #### LiteLLM backstop
 
-Every model call carries the CiteGuard user's ID (the UUID, never the email) in LiteLLM's `user` field, so the group's LiteLLM server can attribute spend and enforce its own per-user budgets. How ADK's `LiteLlm` wrapper passes the field is to be checked against the pinned versions in W4-11. LiteLLM refuses a request over budget before calling the provider, by default with `422` and error type `budget_exceeded`. `app/llm.py` already treats `422` as final (only `408`, `429` and `5xx` are retried); if the server is configured to answer `429`, the client must recognise `budget_exceeded` and not retry it. Since nothing is retried within an audit run (`app/audit/chapter.py`), such a refusal fails the run like any other model error.
+**As implemented (W4-11):** `app/usage/tokens.py` (`current_user`), `app/llm.py`, `app/embeddings.py`, `app/agents/models.py`; tests in `backend/tests/test_litellm_backstop.py`.
+
+Every model call of a user's work carries that user's ID in LiteLLM's `user` field. The ID is the account's UUID, never its email. The group's LiteLLM server can then attribute spend per user ("end user" or "customer" in LiteLLM's terms) and enforce its own per-user budget.
+
+- **Where the ID comes from.** It is taken from the work, not the caller. `UsageLog.recording` opens a meter for each audit run and each paper in the workers, and that meter now also holds the user: the given `user_id`, else the project's owner, looked up when the recording starts. `app.usage.tokens.current_user()` returns it.
+- **How each client sends it:**
+  - `LiteLlmChat` and `LiteLlmEmbedder` add it to the request body.
+  - The agents are built once per worker and serve every user, so the field is added per call. `litellm_model()` gives ADK's `LiteLlm` a `UserTaggingClient`, a subclass of ADK's `LiteLLMClient` passed as `llm_client`. It adds `user` to the arguments of LiteLLM's `acompletion`. This was checked against google-adk 2.15.1.
+  - LightRAG's calls go through `LiteLlmChat` under the meter of the paper being inserted (§8, "Counting usage"), so they carry its user too.
+- **Calls without a user.** Outside a recording no `user` is sent: the benchmark runners, `python -m app.audit`, and the MCP servers' own calls in their own process.
+- **Refusals.** LiteLLM refuses a call over budget with error type `budget_exceeded`, by default as `400`, which `app/llm.py` already treats as final. `budget_exceeded` is also recognised in a `429` and not retried, because waiting does not help. Nothing is retried within an audit run (`app/audit/chapter.py`), so such a refusal fails the run like any other model error. Ordinary `408`, `429` and `5xx` answers are retried as before.
+- **The server's side.** The server must be configured for this. On the LiteLLM server, a default budget for every end user is `litellm_settings.max_end_user_budget_id`, pointing at a budget made with `/budget/new`. A single user's budget is set with `/customer/new` or `/customer/update` and the user's ID. CiteGuard does not configure the server. README "Usage limits" says what to set.
 
 #### Configuration
 
