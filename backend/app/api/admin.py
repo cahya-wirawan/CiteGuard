@@ -63,6 +63,10 @@ class AdminUserOut(BaseModel):
     role: UserRole
     plan: str
     created_at: datetime
+    last_login_at: datetime | None = Field(description="Last login or registration; null if never")
+    last_seen_at: datetime | None = Field(
+        description="Last use of a session, within 15 minutes; null if never"
+    )
     usage: UsageNow
 
 
@@ -142,6 +146,8 @@ async def _users_out(db: SessionDep, users: list[User]) -> list[AdminUserOut]:
             role=user.role,  # type: ignore[arg-type]
             plan=user.plan,
             created_at=user.created_at,
+            last_login_at=user.last_login_at,
+            last_seen_at=user.last_seen_at,
             usage=UsageNow(**usage[user.id]),
         )
         for user in users
