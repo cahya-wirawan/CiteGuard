@@ -140,6 +140,9 @@ class ExternalPaperRecord(_Result):
     abstract: str | None = None
     open_access_pdf_url: str | None = None
     citation_count: int | None = Field(default=None, ge=0)
+    is_retracted: bool | None = Field(
+        default=None, description="OpenAlex's retraction flag; None when the source does not say"
+    )
 
 
 class CandidateCitation(_Result):

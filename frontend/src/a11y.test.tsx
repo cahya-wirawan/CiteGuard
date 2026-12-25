@@ -263,7 +263,7 @@ test.each(["light", "dark"] as const)(
       const exact = Boolean((body as { arxiv_id?: string }).arxiv_id);
       return json(200, {
         found: true, match: exact ? "arxiv" : "title", title: null, authors: [], year: null, doi: null,
-        arxiv_id: null, pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv",
+        arxiv_id: null, pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv", retracted: exact,
       });
     });
     renderAt(`/projects/${PROJECT.id}/corpus`);

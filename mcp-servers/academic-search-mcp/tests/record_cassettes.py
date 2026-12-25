@@ -1,6 +1,8 @@
 """Re-record the cassettes from the live APIs (not a test; needs network access):
 
-    uv run python mcp-servers/academic-search-mcp/tests/record_cassettes.py
+    uv run python mcp-servers/academic-search-mcp/tests/record_cassettes.py [NAME ...]
+
+With names, only those scenarios are recorded.
 
 Each scenario calls the server's tools as the tests do, so the recorded requests are
 exactly the ones the tests replay. No API key is used or stored. Review the diff of
@@ -9,6 +11,7 @@ the cassettes before committing: upstream data (citation counts, scores) changes
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +32,11 @@ SCENARIOS: dict[str, tuple[list[tuple[str, dict[str, Any]]], dict[str, str]]] = 
     "doi_openalex": ([("lookup_paper_by_identifier", {"identifier": "10.1038/nature14539"})], {}),
     "arxiv_openalex": ([("lookup_paper_by_identifier", {"identifier": "arXiv:1706.03762v7"})], {}),
     "openalex_id": ([("lookup_paper_by_identifier", {"identifier": "W2919115771"})], {}),
+    # A paper OpenAlex marks retracted (Wakefield et al., The Lancet, 1998).
+    "retracted_openalex": (
+        [("lookup_paper_by_identifier", {"identifier": "10.1016/S0140-6736(97)11096-0"})],
+        {},
+    ),
     "semantic_scholar_id": (
         [
             (
@@ -134,10 +142,14 @@ async def record(
     print(f"{name}: {[(e['status'], e['request'][:90]) for e in transport.exchanges]}")
 
 
-async def main() -> None:
+async def main(names: list[str]) -> None:
+    unknown = set(names) - SCENARIOS.keys()
+    if unknown:
+        raise SystemExit(f"unknown scenarios: {', '.join(sorted(unknown))}")
     for name, (calls, synthetic) in SCENARIOS.items():
-        await record(name, calls, synthetic)
+        if not names or name in names:
+            await record(name, calls, synthetic)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main(sys.argv[1:]))

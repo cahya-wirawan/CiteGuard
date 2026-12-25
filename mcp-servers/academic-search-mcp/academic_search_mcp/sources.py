@@ -29,7 +29,7 @@ SEMANTIC_SCHOLAR = "https://api.semanticscholar.org/graph/v1"
 ARXIV = "https://export.arxiv.org/api/query"
 OPENALEX_SELECT = (
     "id,doi,display_name,publication_year,authorships,abstract_inverted_index,"
-    "best_oa_location,locations,cited_by_count"
+    "best_oa_location,locations,cited_by_count,is_retracted"
 )
 S2_FIELDS = "title,authors,year,externalIds,abstract,openAccessPdf,citationCount"
 ATOM = {"atom": "http://www.w3.org/2005/Atom", "arxiv": "http://arxiv.org/schemas/atom"}
@@ -215,6 +215,7 @@ def openalex_record(work: dict[str, Any], identifier: str) -> ExternalPaperRecor
         abstract=_abstract(work.get("abstract_inverted_index")),
         open_access_pdf_url=best.get("pdf_url") or None,
         citation_count=work.get("cited_by_count"),
+        is_retracted=work.get("is_retracted"),
     )
 
 

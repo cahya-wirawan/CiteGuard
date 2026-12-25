@@ -113,6 +113,14 @@ async def test_doi_from_openalex(replay: ClientFactory) -> None:
     )
     assert record["authors"][:3] == ["Yann LeCun", "Yoshua Bengio", "Geoffrey E. Hinton"]
     assert record["citation_count"] > 100_000
+    assert record["is_retracted"] is False
+
+
+async def test_a_retracted_paper_says_so(replay: ClientFactory) -> None:
+    client, _ = await replay("retracted_openalex")
+    record = await lookup(client, "10.1016/S0140-6736(97)11096-0")
+    assert record["is_retracted"] is True
+    assert record["year"] == 1998
 
 
 async def test_arxiv_id_through_openalex(replay: ClientFactory) -> None:

@@ -295,6 +295,8 @@ export interface PaperLookup {
   arxiv_id: string | null;
   pdf_url: string | null;
   pdf_source: "arxiv" | "open_access" | null;
+  /** True when OpenAlex marks the paper retracted; null when the source does not say. */
+  retracted: boolean | null;
 }
 
 /** A paper approved for POST /projects/{id}/papers/import; the ingest worker
