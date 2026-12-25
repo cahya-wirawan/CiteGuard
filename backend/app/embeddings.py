@@ -68,17 +68,17 @@ class LiteLlmEmbedder:
         return vectors
 
     async def _batch(self, texts: Sequence[str]) -> list[list[float]]:
+        body: dict[str, object] = {
+            "model": self.model,
+            "input": list(texts),
+            "encoding_format": "float",
+            "dimensions": self.dimensions,
+        }
+        user = tokens.current_user()
+        if user is not None:
+            body["user"] = user  # the LiteLLM backstop (TDD §8)
         try:
-            response = await self._client.post(
-                self.url,
-                headers=self._headers,
-                json={
-                    "model": self.model,
-                    "input": list(texts),
-                    "encoding_format": "float",
-                    "dimensions": self.dimensions,
-                },
-            )
+            response = await self._client.post(self.url, headers=self._headers, json=body)
         except httpx.HTTPError as error:
             raise EmbeddingError(f"embedding request failed: {type(error).__name__}") from error
         if response.status_code != 200:
