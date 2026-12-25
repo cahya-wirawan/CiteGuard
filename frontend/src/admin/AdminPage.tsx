@@ -6,7 +6,14 @@
 import { Ban, CheckCircle2, Clock, Plus, ShieldCheck } from "lucide-react";
 import { type FormEvent, useId, useState } from "react";
 
-import { PAGE_SIZE, useAccounts, useChangeAccount, usePlans, useSavePlan } from "@/admin/queries";
+import {
+  PAGE_SIZE,
+  useAccounts,
+  useChangeAccount,
+  usePendingCount,
+  usePlans,
+  useSavePlan,
+} from "@/admin/queries";
 import { UsageReport } from "@/admin/UsageReport";
 import { useCurrentUser } from "@/auth/session";
 import { AppShell } from "@/components/AppShell";
@@ -72,6 +79,7 @@ function Accounts({ me }: { me: string }) {
   const [status, setStatus] = useState<User["status"] | "">("");
   const [page, setPage] = useState(0);
   const accounts = useAccounts(status || undefined, page);
+  const pending = usePendingCount(true).data ?? 0;
   const plans = usePlans();
   const change = useChangeAccount();
   const filterId = useId();
@@ -113,6 +121,27 @@ function Accounts({ me }: { me: string }) {
         </div>
       </div>
 
+      {pending > 0 && status !== "pending" && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-status-partial/40 bg-status-partial-soft px-4 py-3 text-sm"
+        >
+          <span className="inline-flex items-center gap-2">
+            <Clock className="size-4 text-status-partial" aria-hidden />
+            {pending === 1 ? "One account waits" : `${pending} accounts wait`} for your approval.
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setStatus("pending");
+              setPage(0);
+            }}
+          >
+            Show {pending === 1 ? "it" : "them"}
+          </Button>
+        </div>
+      )}
       <FormError message={change.isError ? describeError(change.error) : null} />
       {accounts.isPending && <LoadingState label="Loading the accounts…" />}
       {accounts.isError && (
