@@ -12,7 +12,8 @@ model and without writing anything:
   is: an exact arXiv ID or DOI, or only an identical title (OpenAlex search). For
   an arXiv paper the PDF is arXiv's own; otherwise it is the open-access copy
   OpenAlex or Semantic Scholar know of, if any. It also passes on OpenAlex's
-  retraction flag, so a retracted paper is not added without a warning.
+  retraction flag and where the paper was published, so the corpus view can
+  check the `.bib` entry against the scholarly record.
 
 Both talk to the MCP servers directly with their service tokens, as the
 extraction cache does (`app.audit.extraction_cache`). Only identifiers and the
@@ -197,11 +198,19 @@ class LookupResult(BaseModel):
         default=None,
         description="True when OpenAlex marks the paper retracted; null if the source does not say",
     )
+    published_venue: str | None = None
+    published_url: str | None = Field(
+        default=None, description="The published version's page, https only"
+    )
 
 
 def title_key(title: str) -> str:
     """A title compared without case, spaces or punctuation."""
     return re.sub(r"[\W_]+", "", title.casefold())
+
+
+def _https(url: str | None) -> str | None:
+    return url if url and url.startswith("https://") else None
 
 
 def _result(record: ExternalPaperRecord, match: Match) -> LookupResult:
@@ -216,7 +225,8 @@ def _result(record: ExternalPaperRecord, match: Match) -> LookupResult:
         found=True, match=match, title=record.title, authors=record.authors, year=record.year,
         doi=record.doi, arxiv_id=arxiv_id, pdf_url=pdf_url,
         pdf_source=source,  # type: ignore[arg-type]
-        retracted=record.is_retracted,
+        retracted=record.is_retracted, published_venue=record.published_venue,
+        published_url=_https(record.published_url),
     )  # fmt: skip
 
 

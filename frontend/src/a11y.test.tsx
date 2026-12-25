@@ -264,6 +264,7 @@ test.each(["light", "dark"] as const)(
       return json(200, {
         found: true, match: exact ? "arxiv" : "title", title: null, authors: [], year: null, doi: null,
         arxiv_id: null, pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv", retracted: exact,
+        published_venue: exact ? "Journal of Claims" : null, published_url: exact ? "https://claims.example/1" : null,
       });
     });
     renderAt(`/projects/${PROJECT.id}/corpus`);

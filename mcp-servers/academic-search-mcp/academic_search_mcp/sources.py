@@ -202,8 +202,24 @@ def _abstract(inverted: dict[str, list[int]] | None) -> str | None:
     return " ".join(words[i] for i in sorted(words)) or None
 
 
+def _published(work: dict[str, Any]) -> dict[str, Any]:
+    """The first published version outside a repository (arXiv, PubMed, HAL…): where
+    a preprint was published since, or the journal of an article."""
+    locations: list[dict[str, Any]] = work.get("locations") or []
+    for location in locations:
+        source = location.get("source") or {}
+        if (
+            location.get("version") == "publishedVersion"
+            and source.get("display_name")
+            and source.get("type") not in (None, "repository")
+        ):
+            return location
+    return {}
+
+
 def openalex_record(work: dict[str, Any], identifier: str) -> ExternalPaperRecord:
     best = work.get("best_oa_location") or {}
+    published = _published(work)
     return ExternalPaperRecord(
         identifier=identifier,
         source="openalex",
@@ -216,6 +232,8 @@ def openalex_record(work: dict[str, Any], identifier: str) -> ExternalPaperRecor
         open_access_pdf_url=best.get("pdf_url") or None,
         citation_count=work.get("cited_by_count"),
         is_retracted=work.get("is_retracted"),
+        published_venue=(published.get("source") or {}).get("display_name"),
+        published_url=published.get("landing_page_url") or None,
     )
 
 

@@ -4,7 +4,9 @@
    ticks the papers whose PDF address looks right. "Add" creates them
    (POST …/papers/import) and the ingest worker downloads and indexes each PDF.
    An exact match (arXiv ID or DOI) starts ticked; a title-only match does not,
-   and neither does a paper with a reason not to cite it (`checks.ts`). */
+   and neither does a paper with a reason not to cite it. Each looked-up entry is
+   also compared with its .bib entry (`checks.ts`): retraction, an identifier that
+   leads to another paper, year, author names, a missing DOI, a published preprint. */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -46,13 +48,15 @@ type Lookup =
 const lookupable = (entry: DiscoveredEntry) =>
   entry.in_bib && Boolean(entry.arxiv_id || entry.doi || (entry.title && entry.title.trim().length >= 10));
 
+const resultOf = (lookup: Lookup | undefined) => (lookup?.state === "done" ? lookup.result : null);
+
 /** Ticked unless the author decided otherwise: only an exact match with a PDF
- * that is not retracted. */
-const tickedByDefault = (lookup: Lookup | undefined) =>
+ * and no reason not to cite it (retracted, or the identifier leads elsewhere). */
+const tickedByDefault = (entry: DiscoveredEntry, lookup: Lookup | undefined) =>
   lookup?.state === "done" &&
   Boolean(lookup.result.pdf_url) &&
   lookup.result.match !== "title" &&
-  !lookup.result.retracted;
+  !entryChecks(entry, lookup.result).some((check) => check.tone === "danger");
 
 const host = (url: string) => {
   try {
@@ -226,9 +230,10 @@ export function CitedPapers({
   const lookUp = (found: DiscoveredEntry[]) => {
     const current = (run.current += 1);
     const queue = found.filter((entry) => !entry.in_corpus && lookupable(entry));
+    const queued = new Set(queue);
     setLookups(
       Object.fromEntries(
-        found.map((entry) => [entry.cite_key, lookupable(entry) ? { state: "waiting" } : { state: "skipped" }]),
+        found.map((entry) => [entry.cite_key, queued.has(entry) ? { state: "waiting" } : { state: "skipped" }]),
       ),
     );
     setLookupLimit(null);
@@ -281,9 +286,12 @@ export function CitedPapers({
     const lookup = lookups[entry.cite_key];
     if (entry.in_corpus || added.has(entry.cite_key)) return false;
     if (lookup?.state !== "done" || !lookup.result.pdf_url) return false;
-    return ticks[entry.cite_key] ?? tickedByDefault(lookup);
+    return ticks[entry.cite_key] ?? tickedByDefault(entry, lookup);
   };
   const chosen = (entries ?? []).filter(ticked);
+  const toCheck = (entries ?? []).filter(
+    (entry) => entryChecks(entry, resultOf(lookups[entry.cite_key])).length > 0,
+  ).length;
 
   const importing = useMutation({
     mutationFn: () =>
@@ -400,6 +408,11 @@ export function CitedPapers({
           <p className="text-sm text-muted-foreground" aria-live="polite">
             {entries.length} cited {entries.length === 1 ? "paper" : "papers"}, {entries.length - missing} already in
             the corpus.{pending > 0 ? ` Looking up ${pending}…` : ""}
+            {pending === 0 && toCheck > 0
+              ? ` ${toCheck} ${toCheck === 1 ? "entry differs" : "entries differ"} from the scholarly record or ${
+                  toCheck === 1 ? "needs" : "need"
+                } a second look; see the notes under the titles.`
+              : ""}
           </p>
           <div className="overflow-x-auto rounded-lg border">
             <table className="w-full text-sm">
@@ -423,7 +436,7 @@ export function CitedPapers({
               <tbody>
                 {entries.map((entry) => {
                   const lookup = lookups[entry.cite_key];
-                  const result = lookup?.state === "done" ? lookup.result : null;
+                  const result = resultOf(lookup);
                   const selectable =
                     !entry.in_corpus && !added.has(entry.cite_key) && Boolean(result?.pdf_url);
                   const title = entry.title ?? result?.title;
@@ -461,6 +474,21 @@ export function CitedPapers({
                               tone={check.tone === "danger" ? "text-status-contradicted" : "text-status-partial"}
                             >
                               {check.text}
+                              {check.link && (
+                                <>
+                                  {" "}
+                                  <a
+                                    href={check.link.href}
+                                    target="_blank"
+                                    rel="noreferrer noopener"
+                                    className="inline-flex items-center gap-1 underline underline-offset-2"
+                                  >
+                                    Open {check.link.label}
+                                    <ExternalLink className="size-3" aria-hidden />
+                                    <span className="sr-only">(opens in a new tab)</span>
+                                  </a>
+                                </>
+                              )}
                             </Status>
                           </span>
                         ))}
