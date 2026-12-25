@@ -15,6 +15,7 @@ on:
       - frontend/Dockerfile
       - frontend/nginx.conf
       - mcp-servers/*/Dockerfile
+      - scripts/backup.sh
       - uv.lock
   push:
     branches: [main]
@@ -26,6 +27,7 @@ on:
       - frontend/Dockerfile
       - frontend/nginx.conf
       - mcp-servers/*/Dockerfile
+      - scripts/backup.sh
       - uv.lock
   workflow_dispatch:
 
@@ -97,6 +99,29 @@ jobs:
           status=0
           docker compose --profile workers run --rm --no-deps adk-worker || status=$?
           test "$status" -eq 2
+      - name: Backup, verify and restore (README, "Backups")
+        env:
+          CITEGUARD_BACKUP_DIR: ${{ runner.temp }}/backups
+        run: |
+          cypher() {
+            docker compose exec -T neo4j sh -c 'cypher-shell -u neo4j -p "${NEO4J_AUTH#neo4j/}" --format plain "$0"' "$1" | tail -n 1
+          }
+          psql_value() {
+            docker compose exec -T postgres psql -U citeguard -d citeguard -AtXc "$1"
+          }
+          # A graph node to see come back; the schema revision is the row to see come back.
+          cypher "CREATE (:BackupProbe {n: 1}) RETURN 1"
+          backup=$(scripts/backup.sh create)
+          scripts/backup.sh verify "$backup"
+          # Lose both, then restore.
+          cypher "MATCH (n:BackupProbe) DELETE n RETURN 1"
+          psql_value "DELETE FROM alembic_version"
+          scripts/backup.sh restore "$backup" --yes
+          test "$(cypher 'MATCH (n:BackupProbe) RETURN count(n)')" = 1
+          test -n "$(psql_value 'SELECT version_num FROM alembic_version')"
+          # The stack is healthy again.
+          docker compose up -d --wait --wait-timeout 300
+          curl -fsS http://127.0.0.1:5173/api/v1/health
       - name: Status
         if: always()
         run: docker compose ps -a

@@ -20,6 +20,7 @@ CiteGuard reads a LaTeX thesis chapter, extracts every cited claim, and checks e
 - [Repository layout](#repository-layout)
 - [Development](#development)
 - [Running it](#running-it)
+  - [Backups](#backups)
   - [Troubleshooting](#troubleshooting)
 - [Evaluation](#evaluation)
   - [Reproducing a benchmark number](#reproducing-a-benchmark-number)
@@ -439,6 +440,65 @@ Environment variables, listed with comments in [`.env.example`](.env.example):
 | `OPENALEX_API_KEY`, `SEMANTIC_SCHOLAR_API_KEY` | External scholarly APIs (optional; without an OpenAlex key, `search_candidate_citations` is limited to about 100 searches a day) |
 
 `docker-compose.yml` ships development defaults for most of these. Replace every one of them before any non-local deployment.
+
+### Backups
+
+`scripts/backup.sh` backs up a running stack's data. It finds the containers through their Compose labels and works with Docker and Podman.
+
+```bash
+scripts/backup.sh create                 # a new backup in ~/backups/citeguard/<UTC time>/
+scripts/backup.sh verify [BACKUP]        # load it into throwaway containers and compare (default: the newest)
+scripts/backup.sh nightly                # create, then verify
+scripts/backup.sh list                   # the backups, oldest first
+scripts/backup.sh restore BACKUP --yes   # replace the stack's data with a backup
+```
+
+**What a backup holds:**
+
+- the whole PostgreSQL database (`pg_dump`), with the app's tables, LightRAG's and the ADK sessions, and its roles;
+- the Neo4j graph (`neo4j-admin database dump`);
+- the uploaded papers, the downloaded papers and the uploaded chapters (the `paper_storage`, `paper_downloads` and `thesis_uploads` volumes);
+- the row count of every table and the size of the graph, measured before and after the dump;
+- checksums of every file.
+
+**Neo4j stops while it is dumped.** Neo4j Community can only dump a stopped database, so `create` stops the Neo4j container for the dump and starts it again, also when the dump fails. It is down for about 20 to 30 seconds. Meanwhile the lineage view and the graph explorer answer `503`, and a paper whose graph is being built then fails. Schedule the backup for a quiet hour. PostgreSQL is dumped while it runs.
+
+**Checking a backup.** `verify` restores a backup into new PostgreSQL and Neo4j containers, built from the same images and with no published ports. It checks that every table and the graph have the counts recorded at backup time, then removes the containers. Run it nightly with the backup, so a backup that cannot be restored is noticed the next morning, not on the day it is needed.
+
+**Restoring.** `restore` does the following:
+
+1. Stops every container of the stack except PostgreSQL and RabbitMQ.
+2. Recreates the database from the dump.
+3. Creates any roles that are missing. Existing roles keep their current passwords.
+4. Loads the graph.
+5. Replaces the contents of the three volumes.
+6. Starts the stopped containers again.
+
+The images must be at the backup's schema revision or later; run `migrate` afterwards if they are newer. If a restore fails, the stack stays stopped and the script says so.
+
+**Settings:**
+
+| Variable | Meaning |
+| :--- | :--- |
+| `CITEGUARD_BACKUP_DIR` | Where backups are kept. Default `~/backups/citeguard`. |
+| `CITEGUARD_BACKUP_KEEP` | How many backups `create` keeps. Default 14. |
+| `COMPOSE_PROJECT_NAME` | The stack's Compose project. Default `citeguard`. |
+| `CONTAINER_ENGINE` | `docker` or `podman`. Default: whichever runs the stack. |
+
+These are read from the shell, not from `.env`.
+
+Backups contain every account's data and the database's password hashes. The script therefore creates the backup directory and its files readable by their owner only.
+
+**A nightly backup with cron.** Rootless Podman also needs `XDG_RUNTIME_DIR`:
+
+```cron
+XDG_RUNTIME_DIR=/run/user/1000
+30 3 * * * cd /path/to/CiteGuard && scripts/backup.sh nightly >> "$HOME/backups/citeguard.log" 2>&1
+```
+
+Each run's lines end with `created …` and `verified …`. A failed run ends with `backup: error: …` and a non-zero exit status.
+
+**Keep a copy elsewhere.** The backups lie on the same disk as the data. They protect against a broken upgrade, a bad migration or deleted data, not against losing the machine.
 
 ### Troubleshooting
 
