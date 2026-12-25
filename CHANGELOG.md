@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-25
+
 ### Added
 
 - Token usage per account (W4-11; TDD §8, "Counting usage"). The audit and ingest workers record the model tokens each audit run and paper used, by kind of work and model tier, in a new `usage_events` table (migration `0014`), also when the work fails. Admins see each month's usage per account (claims, papers, lookups and tokens) in the new **Usage** section of the Administration page, served by `GET /admin/usage?period=YYYY-MM`. The tool servers' own model calls are not counted, and neither are the benchmark runners'.
@@ -199,7 +201,8 @@ Design baseline. No runnable code yet.
 - `README.md` with a project overview based on the design.
 - Semantic versioning policy (`docs/VERSIONING.md`), `VERSION` file, this changelog and the release helper `scripts/bump-version.sh`.
 
-[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/FHTW-AI25/CiteGuard/releases/tag/v0.1.0
