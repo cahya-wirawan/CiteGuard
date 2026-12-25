@@ -5,6 +5,7 @@ import asyncio
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import jwt
 import pytest
@@ -12,6 +13,7 @@ from app.auth import sessions as auth_sessions
 from app.auth.google import GoogleLoginFailed, GoogleStrategy
 from app.auth.passwords import hash_password, verify_password
 from app.auth.seed import DEMO_EMAIL, DEMO_PASSWORD, main, seed_demo_user
+from app.auth.throttle import MAX_FAILURES, WINDOW_SECONDS, LoginThrottle
 from app.auth.tokens import TokenExpired, TokenInvalid, TokenService, hash_refresh_token
 from app.db.models import User
 from app.db.repositories import RefreshTokenRepository, UserRepository
@@ -180,6 +182,59 @@ def test_login_failures_look_the_same(client: TestClient, email: str, password: 
     assert response.status_code == 401
     assert response.json()["code"] == "invalid_credentials"
     assert "set-cookie" not in response.headers
+
+
+def test_repeated_wrong_passwords_lock_the_address_for_a_while(client: TestClient) -> None:
+    register(client)
+    register(client, "bob@example.org")
+    client.cookies.clear()
+
+    def log_in(email: str, password: str) -> Any:  # the test client's response
+        return client.post("/api/v1/auth/dev/login", json={"email": email, "password": password})
+
+    # A success clears the failures before it.
+    for _ in range(MAX_FAILURES - 1):
+        assert log_in("ada@example.org", "wrong password").status_code == 401
+    assert log_in("ada@example.org", "correct horse").status_code == 200
+    for _ in range(MAX_FAILURES):
+        assert log_in("ADA@example.org", "wrong password").status_code == 401
+
+    # Now even the right password is refused, and says for how long.
+    locked = log_in("ada@example.org", "correct horse")
+    assert locked.status_code == 429
+    assert locked.json()["code"] == "too_many_attempts"
+    assert locked.json()["detail"].endswith("Try again in 15 minutes.")
+    assert 0 < int(locked.headers["retry-after"]) <= WINDOW_SECONDS
+    assert "set-cookie" not in locked.headers
+    # Other addresses are not affected; an unknown one is counted like a known one.
+    assert log_in("bob@example.org", "correct horse").status_code == 200
+    for _ in range(MAX_FAILURES):
+        assert log_in("nobody@example.org", "wrong password").status_code == 401
+    assert log_in("nobody@example.org", "wrong password").status_code == 429
+
+
+def test_the_throttle_forgets_failures_after_the_window() -> None:
+    now = [1000.0]
+    throttle = LoginThrottle(
+        max_failures=3, window_seconds=60, max_addresses=2, clock=lambda: now[0]
+    )
+    for step in range(3):
+        assert throttle.retry_after("a@x.org") is None
+        throttle.failed("a@x.org")
+        now[0] += 10 if step < 2 else 0
+    # The failures were at 1000, 1010 and 1020: free again at 1060.
+    assert throttle.retry_after("A@x.org") == 40
+    now[0] = 1059.5
+    assert throttle.retry_after("a@x.org") == 1
+    now[0] = 1060
+    assert throttle.retry_after("a@x.org") is None
+    # Only the newest addresses are kept.
+    throttle.failed("b@x.org")
+    throttle.failed("c@x.org")
+    throttle.failed("d@x.org")
+    assert len(throttle._failures) == 2
+    throttle.succeeded("d@x.org")
+    assert "d@x.org" not in throttle._failures
 
 
 def test_seeded_demo_user_can_log_in(client: TestClient, migrated_database: URL) -> None:

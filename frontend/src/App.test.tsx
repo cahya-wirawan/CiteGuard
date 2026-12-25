@@ -139,6 +139,27 @@ test("a wrong password shows an error and stays on the login page", async () => 
   expect(location()).toBe("/login");
 });
 
+test("too many wrong passwords say how long to wait", async () => {
+  const fake = installFakeApi({ session: "none" });
+  fake.on("POST /api/v1/auth/dev/login", () =>
+    problem(
+      429,
+      "too_many_attempts",
+      "Too many wrong passwords for this email address. Try again in 15 minutes.",
+    ),
+  );
+  const user = renderApp("/login");
+
+  await user.type(await screen.findByLabelText("Email"), DEMO.email);
+  await user.type(screen.getByLabelText("Password"), PASSWORD);
+  await user.click(screen.getByRole("button", { name: "Log in" }));
+
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Too many wrong passwords for this email address. Try again in 15 minutes.",
+  );
+  expect(location()).toBe("/login");
+});
+
 test("prod mode offers Google login instead of a password form", async () => {
   const fake = installFakeApi({ session: "none" });
   fake.config = { auth_mode: "prod", login_url: "/api/v1/auth/google/login" };
