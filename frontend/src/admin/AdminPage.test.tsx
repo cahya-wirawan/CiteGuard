@@ -29,13 +29,16 @@ test("only an admin sees the link and the page", async () => {
   installFakeApi({ session: "valid" });
   renderAt("/admin");
   expect(await screen.findByRole("heading", { name: "Page not found" })).toBeInTheDocument();
-  expect(screen.queryByRole("link", { name: "Administration" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /^Administration/ })).not.toBeInTheDocument();
 });
 
 test("the admin approves a pending account", async () => {
   const fake = asAdmin();
-  renderAt("/projects");
-  fireEvent.click(await screen.findByRole("link", { name: "Administration" }));
+  // From any page; the projects page would send a user without projects to /welcome.
+  renderAt("/benchmarks");
+  // The link counts the accounts waiting for approval.
+  await screen.findByRole("link", { name: "Administration 1 account waits for approval" });
+  fireEvent.click(screen.getByRole("link", { name: /^Administration/ }));
   expect(await screen.findByRole("heading", { name: "Administration", level: 1 })).toBeInTheDocument();
 
   const row = await rowOf("newcomer@uni.example");
@@ -44,6 +47,20 @@ test("the admin approves a pending account", async () => {
   await waitFor(() => expect(within(row).getByText("Active")).toBeInTheDocument());
   expect(fake.calls).toContain("PATCH /api/v1/admin/users/0190a3c4-0000-7000-8000-000000000003");
   expect(fake.accounts[0]?.status).toBe("active");
+  // Nobody waits any more: the count and the notice go.
+  expect(await screen.findByRole("link", { name: "Administration" })).toBeInTheDocument();
+  expect(screen.queryByText(/for your approval/)).not.toBeInTheDocument();
+});
+
+test("the accounts list says when accounts wait and shows them", async () => {
+  asAdmin();
+  renderAt("/admin");
+  const notice = await screen.findByText("One account waits for your approval.");
+  fireEvent.click(within(notice.closest("[role=status]") as HTMLElement).getByRole("button", { name: "Show it" }));
+  await waitFor(() => expect(screen.queryByText("grace@uni.example")).not.toBeInTheDocument());
+  expect(screen.getByText("newcomer@uni.example")).toBeInTheDocument();
+  expect(screen.getByLabelText("Show")).toHaveValue("pending");
+  expect(screen.queryByText("One account waits for your approval.")).not.toBeInTheDocument();
 });
 
 test("suspending asks first, and the admin's own row has no actions", async () => {

@@ -2,6 +2,7 @@ import { LogOut } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
+import { usePendingCount } from "@/admin/queries";
 import { useCurrentUser, useLogout } from "@/auth/session";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,8 @@ export function SkipLink({
 /** Header and page frame for every logged-in view. */
 export function AppShell({ title, children }: { title?: string; children: ReactNode }) {
   const { data: user } = useCurrentUser();
+  const isAdmin = user?.role === "admin";
+  const pending = usePendingCount(isAdmin).data ?? 0;
   const logout = useLogout();
   const navigate = useNavigate();
 
@@ -75,12 +78,20 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
             >
               Benchmarks
             </Link>
-            {user?.role === "admin" && (
+            {isAdmin && (
               <Link
                 to="/admin"
-                className="rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                className="inline-flex items-center gap-1.5 rounded-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
               >
                 Administration
+                {pending > 0 && (
+                  <span className="rounded-full bg-status-partial-soft px-1.5 text-xs font-medium text-status-partial tabular-nums">
+                    {pending}
+                    <span className="sr-only">
+                      {pending === 1 ? " account waits" : " accounts wait"} for approval
+                    </span>
+                  </span>
+                )}
               </Link>
             )}
             {user && (

@@ -16,6 +16,18 @@ export function useAccounts(status: User["status"] | undefined, page: number) {
   });
 }
 
+/** How many accounts wait for approval, for the header and the accounts list.
+ * Under the accounts key, so a change to an account counts again; also every
+ * minute, so a new sign-up shows without a reload. Only asked for an admin. */
+export function usePendingCount(enabled: boolean) {
+  return useQuery({
+    queryKey: [...accountsKey, "pending-count"],
+    queryFn: async () => (await api.adminAccounts({ status: "pending", limit: 1, offset: 0 })).total,
+    enabled,
+    refetchInterval: 60_000,
+  });
+}
+
 /** A change to one account. The list is fetched again afterwards, since a change
  * of status can move the account out of the filtered list. */
 export function useChangeAccount() {
