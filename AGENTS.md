@@ -42,6 +42,7 @@ corepack pnpm build                                 # production build
 - CI fails a pull request that does not change `CHANGELOG.md`, unless it has the `skip-changelog` label.
 - From the host, PostgreSQL is at `127.0.0.1:15432` (`POSTGRES_HOST_PORT`), not 5432, RabbitMQ's AMQP listener at `127.0.0.1:15673` (`RABBITMQ_HOST_PORT`), not 5672, and Neo4j's Bolt listener at `127.0.0.1:7687` (`NEO4J_BOLT_HOST_PORT`). Inside the compose network they are `postgres:5432` and `rabbitmq:5672`. All published ports bind to `127.0.0.1`.
 - When a new environment variable is added, add it to `.env.example`, the compose file in TDD §11.3 and the README table.
+- `scripts/backup.sh create | verify | nightly | restore | list` backs up a running stack's PostgreSQL database, Neo4j graph and upload volumes, finds the containers by their Compose labels (Docker or Podman), and stops Neo4j for its dump (README, "Backups"; TDD §11.4). CI's compose workflow runs it, so a change to the stack's services or volumes may need a change there.
 
 `docs/TDD.md` is the source of truth for architecture, schemas, tool signatures, API routes and the compose file. Read the relevant section before implementing a component, and update the TDD when an implementation deliberately diverges from it.
 

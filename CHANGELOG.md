@@ -11,6 +11,14 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Token usage per account (W4-11; TDD §8, "Counting usage"). The audit and ingest workers record the model tokens each audit run and paper used, by kind of work and model tier, in a new `usage_events` table (migration `0014`), also when the work fails. Admins see each month's usage per account (claims, papers, lookups and tokens) in the new **Usage** section of the Administration page, served by `GET /admin/usage?period=YYYY-MM`. The tool servers' own model calls are not counted, and neither are the benchmark runners'.
 - Audit a whole thesis at once (W4-01; TDD §7.1). Under **Audit a chapter**, choose **Whole thesis** and the thesis's main file: every file it pulls in with `\input`, `\include` or `\subfile` is audited as its own run, in document order, and the new combined report (`/projects/:id/thesis-audits/:id`) lists each file with its status, claims, verdicts and patches, the totals, and the included files that are missing. Each file still opens in the workbench for review. The runs of one thesis count as one audit toward the plan's concurrent audits, and each file reserves its own claims, so a file that no longer fits this month's claims fails alone. latex-mcp has a new read-only tool, `list_thesis_files`, that only the API calls. New routes `POST /projects/{id}/thesis-audits` and `GET /projects/{id}/thesis-audits/{id}`, and a new `thesis_audits` table (migration `0015`).
 
+- Backups (W4-08; README, "Backups"; TDD §11.4). The new `scripts/backup.sh` works with Docker and Podman and has these commands:
+  - `create` backs up a running stack's PostgreSQL database with its roles, the Neo4j graph and the uploaded and downloaded files into `~/backups/citeguard/<UTC time>/`, with checksums. It keeps the newest 14 backups.
+  - `verify` loads a backup into throwaway containers and checks every table's row count and the graph's size against those recorded at backup time.
+  - `nightly` runs both and is meant for cron.
+  - `restore` replaces the stack's data with a backup.
+
+  Neo4j Community can only be dumped while it is stopped, so the Neo4j container stops for the dump, about 20 to 30 seconds, and starts again even when the dump fails.
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

@@ -1655,6 +1655,25 @@ networks:
 
 *(Note: LangFuse is not in this file. Until baseline v1.2 the stack self-hosted LangFuse v4 with ClickHouse, Redis and MinIO; [ADR 0002](adr/0002-langfuse-deployment.md) replaced that with LangFuse Cloud. If the project returns to self-hosting, the server must be 4.59.0 or later to match Python SDK v5, and SDK and server are pinned together.)*
 
+
+### 11.4 Backups
+
+`scripts/backup.sh` is the backup of a deployment, and README "Backups" documents its use.
+
+- **Contents.** One backup is a directory named by its UTC time. It holds:
+  - `pg_dump -Fc` of the database. That covers all three schemas: `public`, `lightrag` and `adk_sessions`.
+  - `pg_dumpall --roles-only`, because the LightRAG role owns its tables.
+  - `neo4j-admin database dump` of the `neo4j` database. The `system` database, which holds only the password from `NEO4J_AUTH`, is not dumped.
+  - A tar archive of each of the `paper_storage`, `paper_downloads` and `thesis_uploads` volumes.
+  - The row count of every table and the graph's node and relationship counts, measured before and after the dump.
+  - A manifest of the images and the schema revision.
+  - Checksums of every file.
+- **Neo4j stops for its dump.** Neo4j Community has no online backup, so the script stops the Neo4j container for the dump. An online export through APOC would need `apoc.export.file.enabled` or a client that parses streamed statements, and it would not restore as exactly. The API already answers `503 graph_unavailable` without Neo4j, so the pause is visible only in the graph views and in a graph build that runs at that moment.
+- **Every backup is restored before it is trusted.** `verify` loads the backup into throwaway PostgreSQL and Neo4j containers from the same images and compares the counts. A count must lie between the two values measured at backup time, because writes may happen during the PostgreSQL dump. `nightly` runs `create` and then `verify`.
+- **Restore.** `restore` uses the same functions as `verify`. Of the roles it creates only the missing ones, so a role keeps its current password.
+- **Containers.** The script finds the containers by their Compose labels (`com.docker.compose.project` and `.service`), which Docker Compose and podman-compose both set. It runs throwaway containers from the stack's own images, so it pulls nothing.
+- **CI.** CI runs `create`, `verify` and `restore` against the started stack (`.github/workflows/compose.yml`).
+
 ---
 
 ## 12. Evaluation, Benchmarking & Ablation Strategy
