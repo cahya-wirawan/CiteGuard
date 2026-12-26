@@ -228,6 +228,9 @@ CLAUDE.local.md
 # Node (frontend)
 node_modules/
 *.tsbuildinfo
+# Playwright's output (frontend/e2e)
+frontend/test-results/
+frontend/playwright-report/
 
 # Benchmark corpus PDFs: downloaded by `python -m citeguard_bench fetch`, never committed.
 benchmarks/data/pdfs/
