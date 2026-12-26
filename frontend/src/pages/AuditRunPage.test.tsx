@@ -175,6 +175,20 @@ test("a finished run is replayed and links its trace", async () => {
   );
 });
 
+test("a finished run links to the comparison with another audit", async () => {
+  setup({ ...recorded });
+  expect(await screen.findByRole("link", { name: "Compare with another audit" })).toHaveAttribute(
+    "href",
+    `/projects/${PROJECT.id}/audits/${RUN}/compare`,
+  );
+});
+
+test("a running audit has nothing to compare yet", async () => {
+  setup();
+  await drawerShown();
+  expect(screen.queryByRole("link", { name: "Compare with another audit" })).not.toBeInTheDocument();
+});
+
 test("a refused stream is reopened after the last event it delivered", async () => {
   const { fake } = setup();
   await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));

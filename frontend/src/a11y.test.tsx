@@ -245,6 +245,35 @@ test.each(["light", "dark"] as const)(
 );
 
 test.each(["light", "dark"] as const)(
+  "two audits compared have no serious violation (%s)",
+  async (theme) => {
+    setTheme(theme);
+    const fake = world();
+    // A later run of the chapter: the contradiction fixed, a supported claim broken.
+    const later = {
+      ...report,
+      run_id: `${RUN.slice(0, -1)}9`,
+      created_at: "2026-12-02T10:00:00Z",
+      claims: report.claims.map((claim) => ({
+        ...claim,
+        status: claim.cite_key === "marsh2022" ? "SUPPORTED" : claim.line_start === 22 ? "CONTRADICTED" : claim.status,
+      })),
+    };
+    const run = (r: typeof report) => ({
+      id: r.run_id, status: "COMPLETED", file_path: r.file_path, section_heading: r.section_heading,
+      ablation_profile: "full", claims_total: r.claims.length, error: null, created_at: r.created_at,
+      started_at: r.created_at, completed_at: r.created_at,
+    });
+    fake.on(`GET ${P}/audits`, () => json(200, { items: [run(later), run(report)] }));
+    fake.on(`GET /api/v1/audits/${later.run_id}/report`, () => json(200, later));
+    renderAt(`/projects/${PROJECT.id}/audits/${later.run_id}/compare`);
+    await screen.findByRole("region", { name: /^Still open/ });
+    expect(await seriousViolations()).toEqual([]);
+    setTheme("system");
+  },
+);
+
+test.each(["light", "dark"] as const)(
   "the review table of the cited papers has no serious violation (%s)",
   async (theme) => {
     setTheme(theme);
