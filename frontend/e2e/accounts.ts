@@ -15,12 +15,18 @@ export function uniqueEmail(name: string): string {
 export const PASSWORD = "e2e password that is long enough";
 
 /** Registers in this page's browser context, which keeps the session cookie. A
- * new account has no projects, so it lands on the welcome page once. */
-export async function register(page: Page, email: string, name: string): Promise<void> {
+ * new account without projects lands on the welcome page once; one that a
+ * project was shared with goes to its projects. */
+export async function register(
+  page: Page,
+  email: string,
+  name: string,
+  landing: "/welcome" | "/projects" = "/welcome",
+): Promise<void> {
   await page.goto("/register");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Name (optional)").fill(name);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account" }).click();
-  await expect(page).toHaveURL(/\/welcome$/);
+  await expect(page).toHaveURL(new RegExp(`${landing}$`));
 }

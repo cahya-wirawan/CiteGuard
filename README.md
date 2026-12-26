@@ -374,7 +374,7 @@ The PDF parser Docling (with a CPU build of PyTorch, about 1.8 GB installed) is 
 
 ### End-to-end tests
 
-`frontend/e2e/` has browser tests that drive the real app through the whole stack: registering, creating a project, pasting a chapter, starting an audit and opening its workbench, and checking that another account cannot open the project. They need no model and no worker. CI runs them in the Compose workflow. To run them yourself against a running stack (`docker compose up -d --wait`, or `pnpm dev` with the API behind it):
+`frontend/e2e/` has browser tests that drive the real app through the whole stack: registering, creating a project, pasting a chapter, starting an audit and opening its workbench, checking that another account cannot open the project, and sharing a project with a supervisor and taking it back. They need no model and no worker. CI runs them in the Compose workflow. To run them yourself against a running stack (`docker compose up -d --wait`, or `pnpm dev` with the API behind it):
 
 ```bash
 cd frontend
