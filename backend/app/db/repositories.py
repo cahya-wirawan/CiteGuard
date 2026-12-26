@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import Float, delete, func, select, update
+from sqlalchemy import ColumnElement, Float, delete, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,7 @@ from app.db.models import (
     AuthorMemory,
     ClaimAudit,
     ExtractionCache,
+    FindingComment,
     GraphStatus,
     IngestStatus,
     MemoryType,
@@ -30,6 +31,7 @@ from app.db.models import (
     PaperChunk,
     Plan,
     Project,
+    ProjectShare,
     RefreshToken,
     ReviewState,
     RevisionPatch,
@@ -95,8 +97,35 @@ class UserRepository(Repository[User]):
         return result.all()
 
 
+def visible_to(user_id: uuid.UUID, email: str) -> ColumnElement[bool]:
+    """A project its owner can see, or one shared with the user's email address
+    (W4-01; TDD §8, "Supervisor access")."""
+    return or_(
+        Project.owner_id == user_id,
+        exists().where(ProjectShare.project_id == Project.id, ProjectShare.email == email),
+    )
+
+
 class ProjectRepository(Repository[Project]):
     model = Project
+
+    async def get_for_viewer(
+        self, project_id: uuid.UUID, user_id: uuid.UUID, email: str
+    ) -> Project | None:
+        """The project if the user owns it or it is shared with their email address."""
+        return await self.session.scalar(
+            select(Project).where(Project.id == project_id, visible_to(user_id, email))
+        )
+
+    async def list_shared_with(self, email: str) -> Sequence[Project]:
+        """Projects shared with this address, oldest first."""
+        result = await self.session.scalars(
+            select(Project)
+            .join(ProjectShare, ProjectShare.project_id == Project.id)
+            .where(ProjectShare.email == email)
+            .order_by(Project.id)
+        )
+        return result.all()
 
     async def get_for_owner(self, project_id: uuid.UUID, owner_id: uuid.UUID) -> Project | None:
         """The project, or None if it does not exist or belongs to someone else."""
@@ -220,6 +249,16 @@ class AuditRunRepository(Repository[AuditRun]):
             select(AuditRun)
             .join(Project, AuditRun.project_id == Project.id)
             .where(AuditRun.id == run_id, Project.owner_id == owner_id)
+        )
+
+    async def get_for_viewer(
+        self, run_id: uuid.UUID, user_id: uuid.UUID, email: str
+    ) -> AuditRun | None:
+        """The run if its project is the user's or is shared with their address."""
+        return await self.session.scalar(
+            select(AuditRun)
+            .join(Project, AuditRun.project_id == Project.id)
+            .where(AuditRun.id == run_id, visible_to(user_id, email))
         )
 
     async def list_for_project(
@@ -632,3 +671,52 @@ class ThesisAuditRepository(Repository[ThesisAudit]):
     """Rows of `thesis_audits`, the groups of a whole-thesis audit (W4-01)."""
 
     model = ThesisAudit
+
+
+class ProjectShareRepository(Repository[ProjectShare]):
+    """Rows of `project_shares`: who else may read a project (W4-01)."""
+
+    model = ProjectShare
+
+    async def list_for_project(self, project_id: uuid.UUID) -> Sequence[ProjectShare]:
+        result = await self.session.scalars(
+            select(ProjectShare)
+            .where(ProjectShare.project_id == project_id)
+            .order_by(ProjectShare.id)
+        )
+        return result.all()
+
+    async def get_for_project(
+        self, share_id: uuid.UUID, project_id: uuid.UUID
+    ) -> ProjectShare | None:
+        return await self.session.scalar(
+            select(ProjectShare).where(
+                ProjectShare.id == share_id, ProjectShare.project_id == project_id
+            )
+        )
+
+
+class FindingCommentRepository(Repository[FindingComment]):
+    """Rows of `finding_comments`: notes on a run's claims (W4-01)."""
+
+    model = FindingComment
+
+    async def list_for_run(self, run_id: uuid.UUID) -> Sequence[tuple[FindingComment, User]]:
+        """The run's comments with their authors, oldest first."""
+        result = await self.session.execute(
+            select(FindingComment, User)
+            .join(ClaimAudit, FindingComment.claim_audit_id == ClaimAudit.id)
+            .join(User, FindingComment.author_id == User.id)
+            .where(ClaimAudit.audit_run_id == run_id)
+            .order_by(FindingComment.id)
+        )
+        return [(comment, author) for comment, author in result]
+
+    async def count_for_claim(self, claim_audit_id: uuid.UUID) -> int:
+        return (
+            await self.session.scalar(
+                select(func.count())
+                .select_from(FindingComment)
+                .where(FindingComment.claim_audit_id == claim_audit_id)
+            )
+        ) or 0

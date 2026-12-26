@@ -46,6 +46,7 @@ from citeguard_contracts import (
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
 from app.api.deps import PublisherDep, SessionDep, SettingsDep
 from app.api.errors import ApiError
@@ -53,9 +54,9 @@ from app.api.files import chapter_exists
 from app.api.paths import BIB_SUFFIXES, CHAPTER_SUFFIXES, MAX_PATH_LENGTH, project_relative
 from app.api.usage import quota_error
 from app.audit.stream import TERMINAL_STATUSES, relay
-from app.auth.deps import CurrentUser, OwnedProject
+from app.auth.deps import CurrentUser, OwnedProject, ViewableProject
 from app.db.base import generate_uuidv7
-from app.db.models import AuditRun, ClaimAudit, RevisionPatch
+from app.db.models import AuditRun, ClaimAudit, Project, RevisionPatch
 from app.db.repositories import (
     AuditEventRepository,
     AuditRunRepository,
@@ -165,7 +166,7 @@ MAX_LISTED_RUNS = 50
 
 
 @router.get("/projects/{project_id}/audits")
-async def list_audits(project: OwnedProject, db: SessionDep) -> AuditRunList:
+async def list_audits(project: ViewableProject, db: SessionDep) -> AuditRunList:
     """The project's audit runs, newest first (at most 50)."""
     runs = await AuditRunRepository(db).list_for_project(project.id, MAX_LISTED_RUNS)
     return AuditRunList(items=[run_list_item(run) for run in runs])
@@ -294,18 +295,21 @@ async def create_audit(
 
 @router.get(
     "/audits/{run_id}/report",
-    responses={404: {"description": "No such run, or the run of another user's project"}},
+    responses={404: {"description": "No such run, or the run of a project not shared with you"}},
 )
 async def get_audit_report(
     run_id: uuid.UUID, user: CurrentUser, db: SessionDep, request: Request
 ) -> AuditReport:
-    run = await AuditRunRepository(db).get_for_owner(run_id, user.id)
+    run = await AuditRunRepository(db).get_for_viewer(run_id, user.id, user.email)
     if run is None:
         raise ApiError(404, "audit_not_found", "No such audit.")
     claims = await ClaimAuditRepository(db).list_for_run(run.id)
     patches = {p.claim_audit_id: p for p in await RevisionPatchRepository(db).list_for_run(run.id)}
+    # Remembered exceptions are the author's, also when a supervisor reads the report.
+    owner_id = await db.scalar(select(Project.owner_id).where(Project.id == run.project_id))
+    assert owner_id is not None
     remembered = await AuthorMemoryRepository(db).suppressions(
-        run.project_id, user.id, [c.claim_fingerprint for c in claims]
+        run.project_id, owner_id, [c.claim_fingerprint for c in claims]
     )
     tracing: Tracing | None = getattr(request.app.state, "tracing", None)
     trace_url = None
@@ -433,7 +437,7 @@ async def stream_start(
     ] = None,
 ) -> StreamStart:
     """Checked before the stream starts, so that these errors are real responses."""
-    run = await AuditRunRepository(db).get_for_owner(run_id, user.id)
+    run = await AuditRunRepository(db).get_for_viewer(run_id, user.id, user.email)
     if run is None:
         raise ApiError(404, "audit_not_found", "No such audit.")
     resume = max(_seq(last_event_id), after if after is not None else -1)

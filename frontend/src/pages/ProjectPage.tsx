@@ -1,14 +1,16 @@
-import { ArrowLeft, ChevronRight, Library, Network } from "lucide-react";
+import { ArrowLeft, ChevronRight, Eye, Library, Network } from "lucide-react";
 import { Link, useParams } from "react-router";
 
 import { AuditRunList, StartAuditForm } from "@/audit/ProjectAudits";
 import { AppShell } from "@/components/AppShell";
 import { ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { GettingStarted } from "@/projects/GettingStarted";
+import { Sharing } from "@/projects/Sharing";
 import { useProject } from "@/projects/queries";
 
 /** A project's page: start an audit, its runs (each opens the live workbench),
- * and the links to the corpus and the knowledge graph. */
+ * the links to the corpus and the knowledge graph, and whom it is shared with.
+ * A supervisor it is shared with sees the runs and the links only (W4-01). */
 export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
   const { projectId = "" } = useParams();
   const project = useProject(projectId);
@@ -31,10 +33,20 @@ export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
       {project.data && (
         <div className="mt-6">
           <h1 className="font-serif text-3xl font-semibold tracking-tight">{project.data.title}</h1>
-          <div className="mt-6 grid gap-6">
-            <GettingStarted projectId={project.data.id} />
-            <StartAuditForm projectId={project.data.id} />
-          </div>
+          {project.data.role === "supervisor" ? (
+            <p role="note" className="mt-3 flex items-start gap-2 text-sm text-muted-foreground">
+              <Eye className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span>
+                Shared with you by {project.data.owner}. You can read the audits and comment on the findings; only the
+                owner can start audits or change anything.
+              </span>
+            </p>
+          ) : (
+            <div className="mt-6 grid gap-6">
+              <GettingStarted projectId={project.data.id} />
+              <StartAuditForm projectId={project.data.id} />
+            </div>
+          )}
           <AuditRunList projectId={project.data.id} pollMs={runsPollMs} />
           <h2 className="mt-8 text-sm font-medium tracking-wide text-muted-foreground uppercase">
             Sources
@@ -69,6 +81,11 @@ export function ProjectPage({ runsPollMs }: { runsPollMs?: number } = {}) {
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
           </Link>
+          {project.data.role === "owner" && (
+            <div className="mt-8">
+              <Sharing projectId={project.data.id} />
+            </div>
+          )}
         </div>
       )}
     </AppShell>

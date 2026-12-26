@@ -874,6 +874,127 @@ REMEMBERED_AT = "2026-11-24T16:40:09.512000Z"
 # --- the project's runs (W3-03) --------------------------------------------------------
 
 
+def test_a_supervisor_reads_and_comments_but_changes_nothing(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    """Supervisor access (W4-01; TDD §8): a project shared by email can be read and
+    its findings commented on, and nothing else."""
+    bob = login(api, "bob@example.org")
+    alice = login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq, remember=("dubois2023", 44))
+    project_id = project_of(api, run_id)
+    project_url = f"/api/v1/projects/{project_id}"
+    report = api.get(f"/api/v1/audits/{run_id}/report").json()
+    claim_id = report["claims"][0]["claim_id"]
+    patch_id = next(c["patch"]["patch_id"] for c in report["claims"] if c["patch"])
+
+    api.cookies = Cookies(bob)
+    assert api.get(project_url).status_code == 404
+    assert api.get(f"/api/v1/audits/{run_id}/report").status_code == 404
+
+    # The owner shares the project; the address need not have an account yet.
+    api.cookies = Cookies(alice)
+    shared = api.post(f"{project_url}/shares", json={"email": " Bob@Example.org "})
+    assert shared.status_code == 201, shared.text
+    assert (shared.json()["email"], shared.json()["has_account"]) == ("bob@example.org", True)
+    carol = api.post(f"{project_url}/shares", json={"email": "carol@uni.example"}).json()
+    assert carol["has_account"] is False
+    for email, code in (
+        ("bob@example.org", "already_shared"),
+        ("alice@example.org", "own_address"),
+    ):
+        refused = api.post(f"{project_url}/shares", json={"email": email})
+        assert (refused.status_code, refused.json()["code"]) == (409, code)
+    assert api.post(f"{project_url}/shares", json={"email": "nobody"}).status_code == 422
+    listed = api.get(f"{project_url}/shares").json()["items"]
+    assert [share["email"] for share in listed] == ["bob@example.org", "carol@uni.example"]
+
+    # The supervisor sees the project, its runs and the report the owner sees,
+    # remembered exception included.
+    api.cookies = Cookies(bob)
+    [item] = api.get("/api/v1/projects").json()["items"]
+    assert (item["id"], item["role"], item["owner"]) == (
+        project_id,
+        "supervisor",
+        "alice@example.org",
+    )
+    assert api.get(project_url).json()["role"] == "supervisor"
+    assert [run["id"] for run in api.get(f"{project_url}/audits").json()["items"]] == [run_id]
+    assert api.get(f"/api/v1/audits/{run_id}/report").json() == report
+    assert any(claim["suppressed_by"] for claim in report["claims"])
+    assert api.get(f"{project_url}/papers").status_code == 200
+
+    # Everything that changes something, spends the owner's quota or shows the
+    # owner's memories looks like a missing project.
+    for response in (
+        api.patch(project_url, json={"title": "Taken over"}),
+        start(api, project_id),
+        api.post(f"{project_url}/papers/discover", json={"file_path": CHAPTER}),
+        api.post(f"{project_url}/papers/lookup", json={"doi": "10.1234/x"}),
+        api.get(f"{project_url}/memories"),
+        api.get(f"{project_url}/shares"),
+        api.post(f"{project_url}/shares", json={"email": "eve@example.org"}),
+        api.delete(f"{project_url}/shares/{carol['id']}"),
+        review(api, patch_id, {"review_state": "ACCEPTED"}),
+    ):
+        assert response.status_code == 404, response.request.url
+
+    # Both comment on a finding; each deletes their own, the owner any.
+    comments_url = f"/api/v1/audits/{run_id}/comments"
+    claim_url = f"/api/v1/audits/{run_id}/claims/{claim_id}/comments"
+    from_bob = api.post(claim_url, json={"body": "  Is p. 4 the right page?  "})
+    assert from_bob.status_code == 201, from_bob.text
+    assert from_bob.json() | {"id": None, "created_at": None} == {
+        "id": None,
+        "claim_id": claim_id,
+        "author": "bob@example.org",
+        "body": "Is p. 4 the right page?",
+        "created_at": None,
+        "mine": True,
+        "can_delete": True,
+    }
+    assert api.post(claim_url, json={"body": "   "}).status_code == 422
+    missing_claim = api.post(
+        f"/api/v1/audits/{run_id}/claims/{uuid.uuid4()}/comments", json={"body": "x"}
+    )
+    assert missing_claim.json()["code"] == "claim_not_found"
+    api.cookies = Cookies(alice)
+    from_alice = api.post(claim_url, json={"body": "Yes, Table 2."}).json()
+    mine = {
+        c["author"]: (c["mine"], c["can_delete"]) for c in api.get(comments_url).json()["items"]
+    }
+    assert mine == {"bob@example.org": (False, True), "alice@example.org": (True, True)}
+    api.cookies = Cookies(bob)
+    theirs = api.delete(f"{comments_url}/{from_alice['id']}")
+    assert (theirs.status_code, theirs.json()["code"]) == (403, "not_your_comment")
+    api.cookies = Cookies(alice)
+    assert api.delete(f"{comments_url}/{from_bob.json()['id']}").status_code == 204
+    assert [c["body"] for c in api.get(comments_url).json()["items"]] == ["Yes, Table 2."]
+
+    # Removing the share takes the access back at once.
+    bob_share = next(share for share in listed if share["email"] == "bob@example.org")
+    assert api.delete(f"{project_url}/shares/{bob_share['id']}").status_code == 204
+    assert api.delete(f"{project_url}/shares/{bob_share['id']}").status_code == 404
+    api.cookies = Cookies(bob)
+    assert api.get("/api/v1/projects").json() == {"items": []}
+    for url in (project_url, f"/api/v1/audits/{run_id}/report", comments_url):
+        assert api.get(url).status_code == 404
+
+
+def test_a_stranger_sees_no_comments(
+    api: TestClient, migrated_database: URL, rabbitmq: str
+) -> None:
+    login(api, "alice@example.org")
+    run_id = finished_run(api, migrated_database, rabbitmq)
+    login(api, "mallory@example.org")
+    for response in (
+        api.get(f"/api/v1/audits/{run_id}/comments"),
+        api.post(f"/api/v1/audits/{run_id}/claims/{uuid.uuid4()}/comments", json={"body": "x"}),
+        api.delete(f"/api/v1/audits/{run_id}/comments/{uuid.uuid4()}"),
+    ):
+        assert (response.status_code, response.json()["code"]) == (404, "audit_not_found")
+
+
 def test_a_projects_runs_are_listed_newest_first(
     api: TestClient, migrated_database: URL, rabbitmq: str
 ) -> None:

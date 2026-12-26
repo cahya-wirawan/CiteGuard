@@ -3,6 +3,7 @@
 import re
 import uuid
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from app.api.projects import workspace_name
@@ -57,10 +58,10 @@ def bob(api: TestClient, alice: User) -> User:
     return User(api, "bob@example.org")
 
 
-def create(client: TestClient, title: str = "Master's thesis") -> dict[str, str]:
+def create(client: TestClient, title: str = "Master's thesis") -> dict[str, Any]:
     response = client.post("/api/v1/projects", json={"title": title})
     assert response.status_code == 201, response.text
-    body: dict[str, str] = response.json()
+    body: dict[str, Any] = response.json()
     assert response.headers["location"] == f"/api/v1/projects/{body['id']}"
     return body
 
@@ -68,7 +69,8 @@ def create(client: TestClient, title: str = "Master's thesis") -> dict[str, str]
 def test_create_get_list_and_rename(alice: User) -> None:
     first = create(alice(), "  Chapter audits  ")
     assert first["title"] == "Chapter audits"
-    assert set(first) == {"id", "title", "created_at"}
+    assert set(first) == {"id", "title", "created_at", "role", "owner"}
+    assert (first["role"], first["owner"]) == ("owner", None)
     second = create(alice(), "Second")
 
     assert alice().get(f"/api/v1/projects/{first['id']}").json() == first

@@ -55,9 +55,11 @@ export interface PatchPanelProps {
   onSelect: (claimId: string) => void;
   /** Accept, Dismiss and Undo; without it the buttons are disabled. */
   review?: PatchReviewControl;
+  /** A supervisor reads the revisions; only the owner reviews them (W4-01). */
+  supervising?: boolean;
 }
 
-export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps) {
+export function PatchPanel({ claims, claim, onSelect, review, supervising = false }: PatchPanelProps) {
   if (!claim) {
     const patched = claims.filter((other) => other.patch);
     return (
@@ -99,7 +101,7 @@ export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps)
   return (
     <div className="flex flex-col gap-5">
       {claim.patch ? (
-        <PatchView patch={claim.patch} citeKey={claim.cite_key} review={review} />
+        <PatchView patch={claim.patch} citeKey={claim.cite_key} review={review} supervising={supervising} />
       ) : (
         <p className="text-sm text-muted-foreground">
           {claim.ungrounded
@@ -109,7 +111,7 @@ export function PatchPanel({ claims, claim, onSelect, review }: PatchPanelProps)
               : "No revision was suggested for this claim."}
         </p>
       )}
-      {flagged && <MemorySection claim={claim} review={review} />}
+      {flagged && !supervising && <MemorySection claim={claim} review={review} />}
     </div>
   );
 }
@@ -169,10 +171,12 @@ function PatchView({
   patch,
   citeKey,
   review,
+  supervising,
 }: {
   patch: ReportPatch;
   citeKey: string;
   review?: PatchReviewControl;
+  supervising: boolean;
 }) {
   const ReviewIcon = REVIEW_ICON[patch.review_state];
   const saving = review?.pendingPatchId === patch.patch_id;
@@ -205,58 +209,67 @@ function PatchView({
           <DownloadButton diff={patch.unified_diff} name={patchFileName(patch, citeKey)} />
         </div>
       )}
-      <div className="flex flex-col gap-2 border-t pt-4" aria-busy={saving}>
-        {patch.review_state === "PENDING" ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              disabled={!review || saving}
-              title={review ? undefined : NO_REVIEW}
-              onClick={() => decide("ACCEPTED")}
-            >
-              <Check aria-hidden />
-              Accept
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!review || saving}
-              title={review ? undefined : NO_REVIEW}
-              onClick={() => decide("DISMISSED")}
-            >
-              <X aria-hidden />
-              Dismiss
-            </Button>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="text-sm text-muted-foreground">
-              {patch.review_state === "ACCEPTED"
-                ? patch.unified_diff
-                  ? "Apply it to your file yourself, e.g. with git apply; CiteGuard never changes the thesis."
-                  : "Update the citation in your file yourself; CiteGuard never changes the thesis."
-                : patch.remembered
-                  ? "Dismissed and remembered as an exception."
-                  : "This suggestion is dismissed for this run."}
+      {supervising ? (
+        <p className="border-t pt-4 text-sm text-muted-foreground">
+          {patch.review_state === "PENDING"
+            ? "The owner has not reviewed this revision yet."
+            : `The owner ${patch.review_state === "ACCEPTED" ? "accepted" : "dismissed"} this revision.`}{" "}
+          Only the owner reviews revisions; comment below to discuss it.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2 border-t pt-4" aria-busy={saving}>
+          {patch.review_state === "PENDING" ? (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                disabled={!review || saving}
+                title={review ? undefined : NO_REVIEW}
+                onClick={() => decide("ACCEPTED")}
+              >
+                <Check aria-hidden />
+                Accept
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!review || saving}
+                title={review ? undefined : NO_REVIEW}
+                onClick={() => decide("DISMISSED")}
+              >
+                <X aria-hidden />
+                Dismiss
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+              <p className="text-sm text-muted-foreground">
+                {patch.review_state === "ACCEPTED"
+                  ? patch.unified_diff
+                    ? "Apply it to your file yourself, e.g. with git apply; CiteGuard never changes the thesis."
+                    : "Update the citation in your file yourself; CiteGuard never changes the thesis."
+                  : patch.remembered
+                    ? "Dismissed and remembered as an exception."
+                    : "This suggestion is dismissed for this run."}
+              </p>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!review || saving}
+                title={review ? undefined : NO_REVIEW}
+                onClick={() => decide("PENDING")}
+              >
+                <Undo2 aria-hidden />
+                Undo
+              </Button>
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-sm text-status-contradicted">
+              The decision was not saved: {error}
             </p>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={!review || saving}
-              title={review ? undefined : NO_REVIEW}
-              onClick={() => decide("PENDING")}
-            >
-              <Undo2 aria-hidden />
-              Undo
-            </Button>
-          </div>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-status-contradicted">
-            The decision was not saved: {error}
-          </p>
-        )}
-      </div>
+          )}
+        </div>
+      )}
       {patch.candidate_citations.length > 0 && (
         <section aria-label="Alternative citations" className="flex flex-col gap-2">
           <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">

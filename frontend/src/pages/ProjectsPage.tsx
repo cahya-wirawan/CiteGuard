@@ -22,6 +22,8 @@ const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 export function ProjectsPage() {
   const projects = useProjects();
   const { data: user } = useCurrentUser();
+  const owned = projects.data?.filter((project) => project.role === "owner");
+  const shared = projects.data?.filter((project) => project.role === "supervisor") ?? [];
 
   // A user's first visit without any project starts with the welcome page.
   if (user && projects.data?.length === 0 && !hasSeenWelcome(user.id)) {
@@ -44,7 +46,7 @@ export function ProjectsPage() {
           {projects.isError && (
             <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
           )}
-          {projects.data?.length === 0 && (
+          {owned?.length === 0 && (
             <EmptyState icon={BookOpen} title="No projects yet">
               Create one for your thesis to start auditing chapters.{" "}
               <Link to="/welcome" className="rounded-sm underline underline-offset-4 hover:text-foreground">
@@ -53,12 +55,29 @@ export function ProjectsPage() {
               .
             </EmptyState>
           )}
-          {projects.data && projects.data.length > 0 && (
+          {owned && owned.length > 0 && (
             <ul className="divide-y overflow-hidden rounded-xl border bg-card">
-              {projects.data.map((project) => (
+              {owned.map((project) => (
                 <ProjectRow key={project.id} project={project} />
               ))}
             </ul>
+          )}
+          {shared.length > 0 && (
+            <section aria-labelledby="shared-heading" className="mt-4 grid gap-3">
+              <div>
+                <h2 id="shared-heading" className="font-serif text-xl font-semibold">
+                  Shared with you
+                </h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Theses whose owners asked you to supervise: read their audits and comment on the findings.
+                </p>
+              </div>
+              <ul className="divide-y overflow-hidden rounded-xl border bg-card">
+                {shared.map((project) => (
+                  <ProjectRow key={project.id} project={project} />
+                ))}
+              </ul>
+            </section>
           )}
         </section>
         <div className="grid content-start gap-6">
@@ -80,7 +99,8 @@ function ProjectRow({ project }: { project: Project }) {
         <span className="min-w-0">
           <span className="block truncate font-medium">{project.title}</span>
           <span className="text-xs text-muted-foreground">
-            Created <time dateTime={project.created_at}>{dateFormat.format(new Date(project.created_at))}</time>
+            {project.role === "supervisor" ? <>{project.owner}'s thesis, created </> : "Created "}
+            <time dateTime={project.created_at}>{dateFormat.format(new Date(project.created_at))}</time>
           </span>
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />

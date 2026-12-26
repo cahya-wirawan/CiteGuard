@@ -13,6 +13,7 @@ import { ArrowLeft, FileText, GitCompareArrows } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
+import { useComments } from "@/audit/comments";
 import { useAuditStream } from "@/audit/live";
 import { auditReportKey, usePatchReview } from "@/audit/review";
 import { pendingClaims, summarize } from "@/audit/telemetry";
@@ -22,6 +23,7 @@ import { AppShell, PageTitle } from "@/components/AppShell";
 import { ErrorState, isNotFound, LoadingState, NotFoundState } from "@/components/states";
 import { api, ApiError, describeError } from "@/lib/api";
 import { useWaitingForWorker } from "@/lib/workers";
+import { useProject } from "@/projects/queries";
 
 export const fileSourceKey = (projectId: string, path: string) =>
   ["file-source", projectId, path] as const;
@@ -59,6 +61,10 @@ function AuditRun({ projectId, runId }: { projectId: string; runId: string }) {
     report.data?.status === "QUEUED" || report.data?.status === "RUNNING",
   );
   const review = usePatchReview(runId);
+  const comments = useComments(runId);
+  // A supervisor reads the run and comments; only the owner reviews (W4-01).
+  const project = useProject(projectId);
+  const supervising = project.data?.role === "supervisor";
   const loadLineage = useCallback((claimId: string) => api.claimLineage(runId, claimId), [runId]);
 
   const progress = useMemo(() => summarize(stream.events), [stream.events]);
@@ -104,7 +110,9 @@ function AuditRun({ projectId, runId }: { projectId: string; runId: string }) {
       source={source.data?.content ?? ""}
       selectedClaimId={selected}
       onSelect={onSelect}
-      review={review}
+      review={supervising ? undefined : review}
+      supervising={supervising}
+      comments={comments}
       loadLineage={loadLineage}
       pending={pending}
       badge={

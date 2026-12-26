@@ -53,6 +53,8 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
   const add = (entry: BibEntry) => setPreset({ entry, nonce: Date.now() });
 
   const notFound = isNotFound(project.error) || isNotFound(papers.error);
+  // A supervisor reads the list; adding papers and looking them up are the owner's (W4-01).
+  const owner = project.data?.role === "owner";
 
   return (
     <AppShell title={notFound ? "Project not found" : `Corpus · ${project.data?.title ?? "Project"}`}>
@@ -66,7 +68,7 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
       {notFound ? (
         <NotFoundState title="Project not found" />
       ) : (
-        <div className="mt-6 grid gap-10 md:grid-cols-[1fr_20rem]">
+        <div className={owner ? "mt-6 grid gap-10 md:grid-cols-[1fr_20rem]" : "mt-6 grid gap-10"}>
           <div className="grid content-start gap-8">
             <section aria-labelledby="papers-heading" className="grid gap-4">
               <div>
@@ -94,8 +96,8 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
                 </>
               )}
             </section>
-            {papers.data && <CitedPapers projectId={projectId} onUpload={add} />}
-            {bibliography && papers.data && (
+            {owner && papers.data && <CitedPapers projectId={projectId} onUpload={add} />}
+            {owner && bibliography && papers.data && (
               <section aria-labelledby="missing-heading" className="grid gap-3">
                 <h2 id="missing-heading" className="font-serif text-xl font-semibold">
                   Without a PDF{" "}
@@ -107,19 +109,21 @@ export function CorpusPage({ pollIntervalMs = POLL_INTERVAL_MS }: { pollInterval
               </section>
             )}
           </div>
-          <div className="grid content-start gap-6">
-            <UploadForm
-              projectId={projectId}
-              candidates={missing}
-              entries={entries}
-              preset={preset}
-            />
-            <BibliographyCard
-              bibliography={bibliography}
-              missing={missing.length}
-              onLoad={load}
-            />
-          </div>
+          {owner && (
+            <div className="grid content-start gap-6">
+              <UploadForm
+                projectId={projectId}
+                candidates={missing}
+                entries={entries}
+                preset={preset}
+              />
+              <BibliographyCard
+                bibliography={bibliography}
+                missing={missing.length}
+                onLoad={load}
+              />
+            </div>
+          )}
         </div>
       )}
     </AppShell>

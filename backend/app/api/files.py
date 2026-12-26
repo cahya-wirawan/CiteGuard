@@ -36,7 +36,7 @@ from sqlalchemy import or_, select
 from app.api.deps import SessionDep, SettingsDep
 from app.api.errors import ApiError
 from app.api.paths import BIB_SUFFIXES, CHAPTER_SUFFIXES, MAX_PATH_LENGTH, project_relative
-from app.auth.deps import OwnedProject
+from app.auth.deps import OwnedProject, ViewableProject
 from app.db.models import AuditRun
 from app.settings import Settings
 from app.thesis.archive import MAX_ARCHIVE_BYTES, read_project_archive
@@ -154,7 +154,7 @@ def _listing(
     "/projects/{project_id}/files",
     responses={503: {"description": "Neither PROJECTS_ROOT nor THESIS_UPLOADS_ROOT is configured"}},
 )
-async def list_project_files(project: OwnedProject, settings: SettingsDep) -> ProjectFiles:
+async def list_project_files(project: ViewableProject, settings: SettingsDep) -> ProjectFiles:
     """The project's `.tex`, `.md` and `.bib` files, by path: the uploaded ones
     first, newest upload first, then the project directory's; empty while
     neither exists."""
@@ -367,7 +367,7 @@ async def delete_thesis_file(
     },
 )
 async def get_file_source(
-    project: OwnedProject,
+    project: ViewableProject,
     settings: SettingsDep,
     path: Annotated[str, Query(max_length=MAX_PATH_LENGTH, description="e.g. chapters/x.tex")],
 ) -> FileSource:
