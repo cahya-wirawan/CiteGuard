@@ -923,6 +923,15 @@ def test_a_supervisor_reads_and_comments_but_changes_nothing(
     assert api.get(f"/api/v1/audits/{run_id}/report").json() == report
     assert any(claim["suppressed_by"] for claim in report["claims"])
     assert api.get(f"{project_url}/papers").status_code == 200
+    # Admitted to the other read routes; without the projects directory or Neo4j
+    # in this test they answer 503, not the 404 of a project they cannot see.
+    for url in (
+        f"{project_url}/files",
+        f"{project_url}/files/source?path={CHAPTER}",
+        f"{project_url}/graph",
+        f"/api/v1/audits/{run_id}/claims/{claim_id}/lineage",
+    ):
+        assert api.get(url).status_code in (200, 503), url
 
     # Everything that changes something, spends the owner's quota or shows the
     # owner's memories looks like a missing project.
@@ -931,13 +940,32 @@ def test_a_supervisor_reads_and_comments_but_changes_nothing(
         start(api, project_id),
         api.post(f"{project_url}/papers/discover", json={"file_path": CHAPTER}),
         api.post(f"{project_url}/papers/lookup", json={"doi": "10.1234/x"}),
+        api.post(f"{project_url}/thesis-audits", json={"main_path": CHAPTER}),
+        api.post(f"{project_url}/papers/import", json={"papers": []}),
+        api.post(
+            f"{project_url}/papers",
+            files={"file": ("p.pdf", b"%PDF-1.7", "application/pdf")},
+            data={"cite_key": "x2020"},
+        ),
+        api.post(f"{project_url}/files", files={"chapter": ("c.tex", b"x", "text/x-tex")}),
+        api.post(
+            f"{project_url}/files/archive",
+            files={"archive": ("p.zip", b"PK", "application/zip")},
+        ),
+        api.delete(f"{project_url}/files", params={"path": "uploads/20260101-000000/c.tex"}),
         api.get(f"{project_url}/memories"),
+        api.delete(f"{project_url}/memories/{uuid.uuid4()}"),
         api.get(f"{project_url}/shares"),
         api.post(f"{project_url}/shares", json={"email": "eve@example.org"}),
         api.delete(f"{project_url}/shares/{carol['id']}"),
         review(api, patch_id, {"review_state": "ACCEPTED"}),
     ):
+        # The access check's own refusal, not a route that does not exist.
         assert response.status_code == 404, response.request.url
+        assert response.json()["code"] in ("project_not_found", "patch_not_found"), (
+            response.request.url,
+            response.json(),
+        )
 
     # Both comment on a finding; each deletes their own, the owner any.
     comments_url = f"/api/v1/audits/{run_id}/comments"
