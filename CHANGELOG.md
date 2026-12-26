@@ -6,6 +6,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
 ### Added
 
 - Browser end-to-end tests (W4-01, `frontend/e2e/`, Playwright): an author registers, creates a project, pastes a chapter, starts an audit and opens its workbench; another account cannot open the project; and a supervisor reads a shared project until the owner takes it back. The Compose workflow runs them against the whole stack; `pnpm e2e` runs them against a local one (README, "End-to-end tests").
@@ -218,7 +220,8 @@ Design baseline. No runnable code yet.
 - `README.md` with a project overview based on the design.
 - Semantic versioning policy (`docs/VERSIONING.md`), `VERSION` file, this changelog and the release helper `scripts/bump-version.sh`.
 
-[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/FHTW-AI25/CiteGuard/compare/v0.1.0...v0.2.0
