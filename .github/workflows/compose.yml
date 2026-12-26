@@ -1,10 +1,12 @@
 name: Compose
 
 # Builds the images, starts the Docker Compose stack and waits until every
-# service is healthy. The workers (profile `workers`) need the LiteLLM server,
-# so they are not started; the audit worker's image is checked to import its
-# code and to refuse to start without LiteLLM. It runs only when the stack or an
-# image changes, because building and pulling take several minutes.
+# service is healthy, then runs the browser end-to-end tests (frontend/e2e)
+# against it. The workers (profile `workers`) need the LiteLLM server, so they
+# are not started; the audit worker's image is checked to import its code and to
+# refuse to start without LiteLLM. On a pull request it runs only when the stack,
+# an image or the end-to-end tests change, because building and pulling take
+# several minutes; on main it also runs after a change to the app's code.
 on:
   pull_request:
     paths:
@@ -17,6 +19,10 @@ on:
       - mcp-servers/*/Dockerfile
       - scripts/backup.sh
       - uv.lock
+      - frontend/e2e/**
+      - frontend/playwright.config.ts
+      - frontend/package.json
+      - frontend/pnpm-lock.yaml
   push:
     branches: [main]
     paths:
@@ -29,6 +35,13 @@ on:
       - mcp-servers/*/Dockerfile
       - scripts/backup.sh
       - uv.lock
+      - frontend/e2e/**
+      - frontend/playwright.config.ts
+      - frontend/package.json
+      - frontend/pnpm-lock.yaml
+      - frontend/src/**
+      - backend/app/**
+      - backend/alembic/**
   workflow_dispatch:
 
 permissions:
@@ -56,6 +69,26 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' -F 'file=@/tmp/paper.pdf;type=application/pdf' -F cite_key=size2020 \
             http://127.0.0.1:5173/api/v1/projects/00000000-0000-0000-0000-000000000000/papers)
           test "$code" = 401 || { echo "a 2 MB upload through the frontend answered $code"; exit 1; }
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # pnpm is not installed yet at this point; corepack provides it below.
+          package-manager-cache: false
+      - name: Browser end-to-end tests (frontend/e2e)
+        working-directory: frontend
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps --only-shell chromium
+          pnpm e2e
+      - name: Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-traces
+          path: frontend/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Hardening (docs/THREAT_MODEL.md)
         run: |
           # No process of the running stack is root (TDD §10.1).

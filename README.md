@@ -372,6 +372,19 @@ The PDF parser Docling (with a CPU build of PyTorch, about 1.8 GB installed) is 
 
 `corepack` runs the pnpm version pinned in `frontend/package.json`. After `corepack enable pnpm`, plain `pnpm` works too. More detail is in [CONTRIBUTING.md](CONTRIBUTING.md#development-setup).
 
+### End-to-end tests
+
+`frontend/e2e/` has browser tests that drive the real app through the whole stack: registering, creating a project, pasting a chapter, starting an audit and opening its workbench, and checking that another account cannot open the project. They need no model and no worker. CI runs them in the Compose workflow. To run them yourself against a running stack (`docker compose up -d --wait`, or `pnpm dev` with the API behind it):
+
+```bash
+cd frontend
+corepack pnpm exec playwright install --with-deps --only-shell chromium  # once: a headless Chromium
+corepack pnpm e2e                                    # against http://127.0.0.1:5173
+E2E_BASE_URL=http://127.0.0.1:5174 corepack pnpm e2e # or another address
+```
+
+Each test registers its own accounts (`…@e2e.test`), so they need `AUTH_MODE=dev` and leave those accounts in the database.
+
 ## Running it
 
 The whole stack runs in Docker Compose: the data services, the three MCP servers, the API and the frontend by default, and the two workers, which need the LiteLLM server, behind the `workers` profile.
