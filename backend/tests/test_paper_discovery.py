@@ -191,6 +191,25 @@ async def test_a_retracted_paper_says_so(academic: McpServer, sources: FakeSourc
     assert (await look_up(academic, LookupRequest(doi="10.1234/unknown-status"))).retracted is None
 
 
+async def test_the_published_version_is_passed_on(
+    academic: McpServer, sources: FakeSources
+) -> None:
+    sources.works["doi:10.48550/arxiv.2105.01234"] = record(
+        "2105.01234", arxiv_id="2105.01234", published_venue="Journal of Claims",
+        published_url="https://claims.example/42",
+    )  # fmt: skip
+    sources.works["doi:10.1234/plain-http"] = record(
+        "10.1234/plain-http", published_venue="Old Journal", published_url="http://old.example/1"
+    )
+    preprint = await look_up(academic, LookupRequest(arxiv_id="2105.01234"))
+    assert (preprint.published_venue, preprint.published_url) == (
+        "Journal of Claims", "https://claims.example/42",
+    )  # fmt: skip
+    # The link is shown to the author, so only https.
+    old = await look_up(academic, LookupRequest(doi="10.1234/plain-http"))
+    assert (old.published_venue, old.published_url) == ("Old Journal", None)
+
+
 async def test_a_title_matches_only_when_it_is_the_same_title(
     academic: McpServer, sources: FakeSources
 ) -> None:

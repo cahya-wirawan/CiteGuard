@@ -297,6 +297,9 @@ export interface PaperLookup {
   pdf_source: "arxiv" | "open_access" | null;
   /** True when OpenAlex marks the paper retracted; null when the source does not say. */
   retracted: boolean | null;
+  /** Where the paper was published (OpenAlex only): a journal or conference, and its https page. */
+  published_venue: string | null;
+  published_url: string | null;
 }
 
 /** A paper approved for POST /projects/{id}/papers/import; the ingest worker

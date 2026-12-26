@@ -338,6 +338,8 @@ describe("papers a chapter cites", () => {
     pdf_url: null,
     pdf_source: null,
     retracted: null,
+    published_venue: null,
+    published_url: null,
     ...fields,
   });
 
@@ -429,6 +431,55 @@ describe("papers a chapter cites", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "Add doi2019" })).not.toBeChecked();
     expect(within(row("arxiv2021")).queryByText(/Retracted/)).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Add arxiv2021" })).toBeChecked();
+  });
+
+  test("the .bib entries are checked against the scholarly record", async () => {
+    const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+    serve(fake);
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/papers/lookup`, (body) => {
+      const query = body as { arxiv_id?: string; doi?: string };
+      if (query.arxiv_id) {
+        // The .bib cites the preprint, which a journal has published since.
+        return json(
+          200,
+          found({
+            match: "arxiv", title: "Dense Retrieval for Claim Verification", year: 2021,
+            pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv",
+            published_venue: "Journal of Claim Studies", published_url: "https://claims.example/7",
+          }),
+        );
+      }
+      if (query.doi === "10.1234/jcs.2019.042") {
+        // The DOI in the .bib is someone else's paper.
+        return json(
+          200,
+          found({ match: "doi", title: "Graph Neural Networks in Chemistry", pdf_url: "https://journal.example/42.pdf", pdf_source: "open_access" }),
+        );
+      }
+      return json(200, found({ found: false }));
+    });
+    const user = renderCorpus();
+    const chapter = await screen.findByLabelText("Chapter");
+    await waitFor(() => expect(chapter).toHaveValue(CHAPTER));
+    await user.click(screen.getByRole("button", { name: "List the cited papers" }));
+
+    // The paper already in the corpus is not looked up, and is not waited for either.
+    expect(
+      await screen.findByText(
+        "7 cited papers, 1 already in the corpus. 2 entries differ from the scholarly record or need a second look; see the notes under the titles.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(row("doi2019")).getByText("The .bib's DOI leads to a different paper: “Graph Neural Networks in Chemistry”."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Add doi2019" })).not.toBeChecked();
+    expect(within(row("arxiv2021")).getByText(/has since been published in Journal of Claim Studies/)).toBeInTheDocument();
+    expect(within(row("arxiv2021")).getByRole("link", { name: /Open the published version/ })).toHaveAttribute(
+      "href",
+      "https://claims.example/7",
+    );
+    // A warning does not untick an exact match.
     expect(screen.getByRole("checkbox", { name: "Add arxiv2021" })).toBeChecked();
   });
 

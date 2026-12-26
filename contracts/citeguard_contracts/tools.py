@@ -143,6 +143,13 @@ class ExternalPaperRecord(_Result):
     is_retracted: bool | None = Field(
         default=None, description="OpenAlex's retraction flag; None when the source does not say"
     )
+    published_venue: str | None = Field(
+        default=None,
+        description="The journal or conference of the published version (OpenAlex only)",
+    )
+    published_url: str | None = Field(
+        default=None, description="The published version's landing page (OpenAlex only)"
+    )
 
 
 class CandidateCitation(_Result):

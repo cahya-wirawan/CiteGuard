@@ -114,6 +114,11 @@ async def test_doi_from_openalex(replay: ClientFactory) -> None:
     assert record["authors"][:3] == ["Yann LeCun", "Yoshua Bengio", "Geoffrey E. Hinton"]
     assert record["citation_count"] > 100_000
     assert record["is_retracted"] is False
+    # A repository copy (PubMed) is not where the article was published.
+    assert (record["published_venue"], record["published_url"]) == (
+        "Nature",
+        "https://doi.org/10.1038/nature14539",
+    )
 
 
 async def test_a_retracted_paper_says_so(replay: ClientFactory) -> None:
@@ -132,6 +137,9 @@ async def test_arxiv_id_through_openalex(replay: ClientFactory) -> None:
         "1706.03762",
     )
     assert record["title"] == "Attention Is All You Need"
+    # The arXiv preprint was published since; arXiv itself is only a repository.
+    assert record["published_venue"] == "neural information processing systems"
+    assert record["published_url"].startswith("https://proceedings.neurips.cc/")
     # The abstract is rebuilt from OpenAlex's inverted index.
     assert record["abstract"].startswith("The dominant sequence transduction models")
     assert "doi:10.48550/arxiv.1706.03762" in str(transport.requests[0].url)
