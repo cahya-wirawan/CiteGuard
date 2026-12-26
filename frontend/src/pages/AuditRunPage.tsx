@@ -9,7 +9,7 @@
    URL (`?claim=`), as in the recorded workbench. */
 
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, GitCompareArrows } from "lucide-react";
+import { ArrowLeft, FileText, GitCompareArrows } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
@@ -125,6 +125,13 @@ function AuditRun({ projectId, runId }: { projectId: string; runId: string }) {
               Compare with another audit
             </Link>
           )}
+          <Link
+            to={`/projects/${projectId}/audits/${runId}/report`}
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <FileText className="size-3" aria-hidden />
+            Report and export
+          </Link>
           {waiting && (
             <span role="status" className="text-xs text-status-partial" data-testid="waiting-for-audit-worker">
               No audit worker is running: this audit starts as soon as one does.

@@ -53,7 +53,7 @@ Each claim receives one of four verdicts: `SUPPORTED`, `PARTIALLY_SUPPORTED`, `C
 2. You submit a chapter for audit. The API queues the job and returns immediately.
 3. A worker extracts the cited claims, then runs each claim through the pipeline below.
 4. Verdicts stream to the browser as they complete. Claims that were already verified against an unchanged source are answered from cache without calling a model.
-5. For claims that fail, CiteGuard generates a minimal diff and suggests alternative citations. You accept or dismiss each one, and can tell CiteGuard to remember an exception. After you revise the chapter and audit it again, **Compare with another audit** shows which findings are new, fixed or still open.
+5. For claims that fail, CiteGuard generates a minimal diff and suggests alternative citations. You accept or dismiss each one, and can tell CiteGuard to remember an exception. After you revise the chapter and audit it again, **Compare with another audit** shows which findings are new, fixed or still open. **Report and export** prints the report or saves it as PDF or Markdown, and downloads the accepted fixes as one `.patch` to apply with `git apply`.
 
 Per-claim pipeline:
 

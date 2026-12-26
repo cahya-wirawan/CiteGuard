@@ -60,7 +60,7 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
     <div className="flex min-h-svh flex-col">
       <PageTitle title={title} />
       <SkipLink />
-      <header className="border-b bg-card/60 backdrop-blur">
+      <header className="border-b bg-card/60 backdrop-blur print:hidden">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-6">
           <Link to="/projects" className="rounded-sm font-serif text-xl font-semibold tracking-tight">
             CiteGuard
@@ -107,10 +107,14 @@ export function AppShell({ title, children }: { title?: string; children: ReactN
           </div>
         </div>
       </header>
-      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-6 py-10 focus:outline-none">
+      <main
+        id="main"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-5xl flex-1 px-6 py-10 focus:outline-none print:max-w-none print:p-0"
+      >
         {children}
       </main>
-      <footer className="mx-auto w-full max-w-5xl px-6 py-6 text-xs text-muted-foreground">
+      <footer className="mx-auto w-full max-w-5xl px-6 py-6 text-xs text-muted-foreground print:hidden">
         Version {__APP_VERSION__}
       </footer>
     </div>

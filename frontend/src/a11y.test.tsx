@@ -168,6 +168,11 @@ const PAGES: { name: string; path: string; ready: () => Promise<unknown>; sessio
     ready: () => screen.findByRole("region", { name: "Evidence" }),
   },
   {
+    name: "audit report",
+    path: `/projects/${PROJECT.id}/audits/${RUN}/report`,
+    ready: () => screen.findByRole("region", { name: "Supported claims" }),
+  },
+  {
     name: "recorded workbench",
     path: `/dev/workbench?claim=${report.claims[0]!.claim_id}`,
     ready: () => screen.findByRole("region", { name: "Revision" }),

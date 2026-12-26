@@ -189,6 +189,14 @@ test("a running audit has nothing to compare yet", async () => {
   expect(screen.queryByRole("link", { name: "Compare with another audit" })).not.toBeInTheDocument();
 });
 
+test("the workbench links to the report and its exports", async () => {
+  setup({ ...recorded });
+  expect(await screen.findByRole("link", { name: "Report and export" })).toHaveAttribute(
+    "href",
+    `/projects/${PROJECT.id}/audits/${RUN}/report`,
+  );
+});
+
 test("a refused stream is reopened after the last event it delivered", async () => {
   const { fake } = setup();
   await waitFor(() => expect(FakeEventSource.instances).toHaveLength(1));
