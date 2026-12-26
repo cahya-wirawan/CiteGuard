@@ -176,6 +176,21 @@ async def test_a_doi_gives_the_open_access_copy_or_none(
     )
 
 
+async def test_a_retracted_paper_says_so(academic: McpServer, sources: FakeSources) -> None:
+    sources.works["doi:10.1234/retracted"] = record(
+        "10.1234/retracted", doi="10.1234/retracted", is_retracted=True
+    )
+    sources.works["doi:10.1234/sound"] = record(
+        "10.1234/sound", doi="10.1234/sound", is_retracted=False
+    )
+    sources.works["doi:10.1234/unknown-status"] = record("10.1234/unknown-status")
+    retracted = await look_up(academic, LookupRequest(doi="10.1234/retracted"))
+    assert retracted.found and retracted.retracted is True
+    assert (await look_up(academic, LookupRequest(doi="10.1234/sound"))).retracted is False
+    # Semantic Scholar and arXiv do not say: neither yes nor no.
+    assert (await look_up(academic, LookupRequest(doi="10.1234/unknown-status"))).retracted is None
+
+
 async def test_a_title_matches_only_when_it_is_the_same_title(
     academic: McpServer, sources: FakeSources
 ) -> None:

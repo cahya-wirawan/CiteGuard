@@ -11,7 +11,8 @@ model and without writing anything:
 - `look_up` asks academic-search-mcp about one entry and says how sure the match
   is: an exact arXiv ID or DOI, or only an identical title (OpenAlex search). For
   an arXiv paper the PDF is arXiv's own; otherwise it is the open-access copy
-  OpenAlex or Semantic Scholar know of, if any.
+  OpenAlex or Semantic Scholar know of, if any. It also passes on OpenAlex's
+  retraction flag, so a retracted paper is not added without a warning.
 
 Both talk to the MCP servers directly with their service tokens, as the
 extraction cache does (`app.audit.extraction_cache`). Only identifiers and the
@@ -35,7 +36,7 @@ from citeguard_contracts import (
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from mcp.types import CallToolResult, TextContent
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 PARSE_TOOL: Final = "parse_latex_section"
 THESIS_TOOL: Final = "list_thesis_files"
@@ -192,6 +193,10 @@ class LookupResult(BaseModel):
     arxiv_id: str | None = None
     pdf_url: str | None = None
     pdf_source: PdfSource | None = None
+    retracted: bool | None = Field(
+        default=None,
+        description="True when OpenAlex marks the paper retracted; null if the source does not say",
+    )
 
 
 def title_key(title: str) -> str:
@@ -211,6 +216,7 @@ def _result(record: ExternalPaperRecord, match: Match) -> LookupResult:
         found=True, match=match, title=record.title, authors=record.authors, year=record.year,
         doi=record.doi, arxiv_id=arxiv_id, pdf_url=pdf_url,
         pdf_source=source,  # type: ignore[arg-type]
+        retracted=record.is_retracted,
     )  # fmt: skip
 
 

@@ -3,7 +3,8 @@
    view looks each one up a few at a time (POST …/papers/lookup), and the author
    ticks the papers whose PDF address looks right. "Add" creates them
    (POST …/papers/import) and the ingest worker downloads and indexes each PDF.
-   An exact match (arXiv ID or DOI) starts ticked; a title-only match does not. */
+   An exact match (arXiv ID or DOI) starts ticked; a title-only match does not,
+   and neither does a paper with a reason not to cite it (`checks.ts`). */
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,6 +14,7 @@ import {
   ExternalLink,
   FilePlus2,
   LoaderCircle,
+  OctagonAlert,
   Search,
   TriangleAlert,
 } from "lucide-react";
@@ -20,6 +22,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 
 import { useProjectFiles } from "@/audit/runs";
 import type { BibEntry } from "@/corpus/bibtex";
+import { entryChecks } from "@/corpus/checks";
 import { papersKey } from "@/corpus/queries";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,9 +46,13 @@ type Lookup =
 const lookupable = (entry: DiscoveredEntry) =>
   entry.in_bib && Boolean(entry.arxiv_id || entry.doi || (entry.title && entry.title.trim().length >= 10));
 
-/** Ticked unless the author decided otherwise: only an exact match with a PDF. */
+/** Ticked unless the author decided otherwise: only an exact match with a PDF
+ * that is not retracted. */
 const tickedByDefault = (lookup: Lookup | undefined) =>
-  lookup?.state === "done" && Boolean(lookup.result.pdf_url) && lookup.result.match !== "title";
+  lookup?.state === "done" &&
+  Boolean(lookup.result.pdf_url) &&
+  lookup.result.match !== "title" &&
+  !lookup.result.retracted;
 
 const host = (url: string) => {
   try {
@@ -447,6 +454,16 @@ export function CitedPapers({
                             {year ?? ""}
                           </span>
                         )}
+                        {entryChecks(entry, result).map((check) => (
+                          <span key={check.text} className="mt-1 block">
+                            <Status
+                              icon={check.tone === "danger" ? OctagonAlert : TriangleAlert}
+                              tone={check.tone === "danger" ? "text-status-contradicted" : "text-status-partial"}
+                            >
+                              {check.text}
+                            </Status>
+                          </span>
+                        ))}
                       </td>
                       <td className="px-3 py-2">
                         <PdfCell

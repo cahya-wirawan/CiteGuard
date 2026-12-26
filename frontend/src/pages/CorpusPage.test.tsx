@@ -337,6 +337,7 @@ describe("papers a chapter cites", () => {
     arxiv_id: null,
     pdf_url: null,
     pdf_source: null,
+    retracted: null,
     ...fields,
   });
 
@@ -403,6 +404,32 @@ describe("papers a chapter cites", () => {
       expect(within(row(key)).getByText(/daily lookup limit/)).toBeInTheDocument();
     }
     expect(screen.getAllByText(DETAIL)).toHaveLength(1);
+  });
+
+  test("a retracted paper is flagged and not ticked", async () => {
+    const fake = installFakeApi({ session: "valid", projects: [PROJECT] });
+    serve(fake);
+    fake.on(`POST /api/v1/projects/${PROJECT.id}/papers/lookup`, (body) => {
+      const query = body as { arxiv_id?: string; doi?: string };
+      if (query.doi === "10.1234/jcs.2019.042") {
+        return json(
+          200,
+          found({ match: "doi", pdf_url: "https://journal.example/42.pdf", pdf_source: "open_access", retracted: true }),
+        );
+      }
+      return json(200, found({ match: "arxiv", pdf_url: "https://arxiv.org/pdf/2105.01234", pdf_source: "arxiv", retracted: false }));
+    });
+    const user = renderCorpus();
+    const chapter = await screen.findByLabelText("Chapter");
+    await waitFor(() => expect(chapter).toHaveValue(CHAPTER));
+    await user.click(screen.getByRole("button", { name: "List the cited papers" }));
+
+    expect(
+      await within(row("doi2019")).findByText("Retracted. Cite doi2019 only to discuss the retraction."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Add doi2019" })).not.toBeChecked();
+    expect(within(row("arxiv2021")).queryByText(/Retracted/)).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Add arxiv2021" })).toBeChecked();
   });
 
   test("the cited papers are looked up and the approved ones added", async () => {

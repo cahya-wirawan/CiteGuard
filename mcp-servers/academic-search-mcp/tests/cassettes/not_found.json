@@ -1,6 +1,6 @@
 [
   {
-    "request": "GET https://api.openalex.org/works/doi:10.9999/citeguard.missing?select=id%2Cdoi%2Cdisplay_name%2Cpublication_year%2Cauthorships%2Cabstract_inverted_index%2Cbest_oa_location%2Clocations%2Ccited_by_count",
+    "request": "GET https://api.openalex.org/works/doi:10.9999/citeguard.missing?select=id%2Cdoi%2Cdisplay_name%2Cpublication_year%2Cauthorships%2Cabstract_inverted_index%2Cbest_oa_location%2Clocations%2Ccited_by_count%2Cis_retracted",
     "status": 404,
     "content_type": "application/json",
     "body": "{\"error\": \"Not Found\", \"message\": \"Work doi:10.9999/citeguard.missing not found\"}"
