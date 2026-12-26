@@ -36,6 +36,7 @@ const CorpusPage = lazy(() =>
 // The live workbench brings CodeMirror, so it is its own chunk too.
 const AuditRunPage = lazy(() => import("@/pages/AuditRunPage"));
 const CompareRunsPage = lazy(() => import("@/pages/CompareRunsPage"));
+const AuditReportPage = lazy(() => import("@/pages/AuditReportPage"));
 const ThesisAuditPage = lazy(() => import("@/pages/ThesisAuditPage"));
 
 const ProjectGraphPage = lazy(() =>
@@ -115,6 +116,16 @@ export function AppRoutes() {
           <RequireAccount>
             <Suspense fallback={pageFallback}>
               <CompareRunsPage />
+            </Suspense>
+          </RequireAccount>
+        }
+      />
+      <Route
+        path="/projects/:projectId/audits/:runId/report"
+        element={
+          <RequireAccount>
+            <Suspense fallback={pageFallback}>
+              <AuditReportPage />
             </Suspense>
           </RequireAccount>
         }

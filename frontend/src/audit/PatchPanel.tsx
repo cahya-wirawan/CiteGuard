@@ -26,6 +26,7 @@ import type { CandidateCitation, ReportClaim, ReportPatch, ReviewState } from "@
 import type { PatchReviewControl } from "@/audit/review";
 import { StatusBadge } from "@/audit/StatusBadge";
 import { Button } from "@/components/ui/button";
+import { downloadText } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
 const NO_REVIEW = "Reviewing needs a live audit";
@@ -347,15 +348,7 @@ export function patchFileName(patch: ReportPatch, citeKey: string): string {
 }
 
 function DownloadButton({ diff, name }: { diff: string; name: string }) {
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([diff], { type: "text/x-diff" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name;
-    link.click();
-    // The click has started the download; the URL is not needed after this task.
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-  };
+  const download = () => downloadText(name, diff, "text/x-diff");
   return (
     <Button variant="outline" size="sm" onClick={download}>
       <Download aria-hidden />
