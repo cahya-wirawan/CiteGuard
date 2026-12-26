@@ -29,7 +29,7 @@ from app.api.deps import PublisherDep, SessionDep
 from app.api.discovery import ServersDep
 from app.api.errors import ApiError
 from app.api.paths import BIB_SUFFIXES, MAX_PATH_LENGTH, project_relative
-from app.auth.deps import CurrentUser, OwnedProject
+from app.auth.deps import CurrentUser, OwnedProject, ViewableProject
 from app.db.base import generate_uuidv7
 from app.db.models import AuditRun, ThesisAudit
 from app.papers.discovery import DiscoveryError, thesis_files
@@ -198,7 +198,7 @@ async def create_thesis_audit(
     responses={404: {"description": "No such thesis audit in this project"}},
 )
 async def get_thesis_audit(
-    thesis_audit_id: uuid.UUID, project: OwnedProject, db: SessionDep
+    thesis_audit_id: uuid.UUID, project: ViewableProject, db: SessionDep
 ) -> ThesisAuditOut:
     """Each chapter's run and counts, in document order, and the totals."""
     thesis = await db.scalar(

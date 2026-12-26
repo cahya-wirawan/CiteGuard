@@ -39,6 +39,8 @@ TABLES = {
     "usage_counters",
     "usage_events",
     "thesis_audits",
+    "project_shares",
+    "finding_comments",
 }
 
 

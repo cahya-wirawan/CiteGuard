@@ -15,6 +15,7 @@ import app as app_package
 from app.api import (
     admin,
     audits,
+    comments,
     discovery,
     files,
     graph,
@@ -23,6 +24,7 @@ from app.api import (
     papers,
     patches,
     projects,
+    shares,
     thesis_audits,
     usage,
     workers,
@@ -117,6 +119,8 @@ def create_app(settings: Settings, tracing: Tracing | None = None) -> FastAPI:
     v1.include_router(files.router)
     v1.include_router(patches.router)
     v1.include_router(memories.router)
+    v1.include_router(shares.router)
+    v1.include_router(comments.router)
     v1.include_router(graph.router)
     v1.include_router(workers.router)
     v1.include_router(usage.router)

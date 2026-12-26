@@ -3,10 +3,12 @@ import { vi } from "vitest";
 import type {
   AdminAccount,
   AuthConfig,
+  FindingComment,
   Paper,
   PaperImport,
   Plan,
   Project,
+  ProjectShare,
   Usage,
   UsageReport,
   User,
@@ -145,17 +147,24 @@ export interface FakeApi {
   plans: Plan[];
   /** GET /admin/usage, by period; a period not listed used nothing. */
   usageReports: Record<string, UsageReport>;
+  /** Each project's shares, by project ID (W4-01). */
+  shares: Record<string, ProjectShare[]>;
+  /** Each run's comments, by run ID (W4-01); new ones are the signed-in user's. */
+  comments: Record<string, FindingComment[]>;
   /** Moves a paper on, as the ingest worker would. */
   ingest: (citeKey: string, change: Partial<Paper>) => void;
   /** Overrides one route, as "METHOD /path". */
   on: (route: string, handler: Handler) => void;
 }
 
-export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "projects">> = {}) {
+/** A project as tests write it: owned by the signed-in user unless it says otherwise. */
+export type ProjectSeed = Omit<Project, "role" | "owner"> & Partial<Pick<Project, "role" | "owner">>;
+
+export function installFakeApi(options: { session?: FakeApi["session"]; projects?: ProjectSeed[] } = {}) {
   const overrides = new Map<string, Handler>();
   const api: FakeApi = {
     calls: [],
-    projects: options.projects ?? [],
+    projects: (options.projects ?? []).map((project) => ({ role: "owner", owner: null, ...project })),
     session: options.session ?? "none",
     refreshWorks: true,
     config: { auth_mode: "dev", login_url: "/api/v1/auth/dev/login" },
@@ -166,6 +175,8 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
     accounts: ACCOUNTS.map((account) => ({ ...account, usage: { ...account.usage } })),
     plans: PLANS.map((plan) => ({ ...plan })),
     usageReports: {},
+    shares: {},
+    comments: {},
     ingest: (citeKey, change) => {
       for (const papers of Object.values(api.papers)) {
         const index = papers.findIndex((paper) => paper.cite_key === citeKey);
@@ -174,6 +185,80 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
       }
     },
     on: (route, handler) => overrides.set(route, handler),
+  };
+
+  /** Shares (owner only) and comments (owner and supervisor), as the API answers them. */
+  const sharingRoute = (method: string, path: string, body: unknown): Handler | undefined => {
+    const shares = path.match(/^\/api\/v1\/projects\/([^/]+)\/shares(?:\/([^/]+))?$/);
+    if (shares) {
+      const [, projectId = "", shareId] = shares;
+      return () =>
+        authenticated(() => {
+          const project = api.projects.find((p) => p.id === projectId);
+          if (!project || project.role !== "owner") return problem(404, "project_not_found", "No such project.");
+          const list = (api.shares[projectId] ??= []);
+          if (method === "GET" && !shareId) return json(200, { items: list });
+          if (method === "POST" && !shareId) {
+            const email = (body as { email: string }).email.trim().toLowerCase();
+            if (list.some((share) => share.email === email)) {
+              return problem(409, "already_shared", `The project is already shared with ${email}.`);
+            }
+            if (email === api.user.email) {
+              return problem(409, "own_address", "That is your own address; you own this project.");
+            }
+            const share: ProjectShare = {
+              id: `0190a3c4-0000-7000-a000-${String(list.length + 1).padStart(12, "0")}`,
+              email,
+              created_at: "2026-12-26T10:00:00Z",
+              has_account: email.endsWith("@uni.example"),
+            };
+            list.push(share);
+            return json(201, share);
+          }
+          if (method === "DELETE" && shareId) {
+            const index = list.findIndex((share) => share.id === shareId);
+            if (index < 0) return problem(404, "share_not_found", "No such share in this project.");
+            list.splice(index, 1);
+            return new Response(null, { status: 204 });
+          }
+          return problem(405, "method_not_allowed");
+        });
+    }
+    const comments = path.match(/^\/api\/v1\/audits\/([^/]+)\/(?:claims\/([^/]+)\/)?comments(?:\/([^/]+))?$/);
+    if (comments) {
+      const [, runId = "", claimId, commentId] = comments;
+      return () =>
+        authenticated(() => {
+          const list = (api.comments[runId] ??= []);
+          if (method === "GET" && !claimId && !commentId) return json(200, { items: list });
+          if (method === "POST" && claimId) {
+            const text = (body as { body: string }).body.trim();
+            if (!text) return problem(422, "validation_failed", "The request is invalid.");
+            const comment: FindingComment = {
+              id: `0190a3c4-0000-7000-b000-${String(list.length + 1).padStart(12, "0")}`,
+              claim_id: claimId,
+              author: api.user.display_name ?? api.user.email,
+              body: text,
+              created_at: "2026-12-26T10:00:00Z",
+              mine: true,
+              can_delete: true,
+            };
+            list.push(comment);
+            return json(201, comment);
+          }
+          if (method === "DELETE" && commentId) {
+            const index = list.findIndex((comment) => comment.id === commentId);
+            if (index < 0) return problem(404, "comment_not_found", "No such comment in this audit.");
+            if (!list[index]!.can_delete) {
+              return problem(403, "not_your_comment", "Only its author or the project's owner can delete it.");
+            }
+            list.splice(index, 1);
+            return new Response(null, { status: 204 });
+          }
+          return problem(405, "method_not_allowed");
+        });
+    }
+    return undefined;
   };
 
   const papersRoute = (projectId: string, method: string): Handler => (body) =>
@@ -365,6 +450,8 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
           id: `0190a3c4-0000-7000-8000-${String(api.projects.length + 100).padStart(12, "0")}`,
           title,
           created_at: "2026-12-03T10:00:00Z",
+          role: "owner",
+          owner: null,
         };
         api.projects.push(project);
         return json(201, project);
@@ -397,8 +484,9 @@ export function installFakeApi(options: Partial<Pick<FakeApi, "session" | "proje
                 : problem(404, "project_not_found", "Project not found.");
             })
         : undefined);
-    if (!handler) return problem(404, "not_found", `No fake route for ${route}`);
-    return handler(body);
+    const fallback = handler ?? sharingRoute(method, url.pathname, body);
+    if (!fallback) return problem(404, "not_found", `No fake route for ${route}`);
+    return fallback(body);
   });
   vi.stubGlobal("fetch", fetchMock);
   return api;

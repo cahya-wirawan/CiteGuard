@@ -1,6 +1,7 @@
 """Who is calling: `CurrentUser` for routes that need a logged-in user with an
-active account, `AdminUser` for the administration routes, and `OwnedProject`
-for routes under /projects/{project_id}."""
+active account, `AdminUser` for the administration routes, `OwnedProject` for
+routes under /projects/{project_id}, and `ViewableProject` for those of them
+that only read, which a supervisor the project is shared with may also use."""
 
 import re
 import uuid
@@ -105,3 +106,19 @@ async def require_project_owner(
 
 
 OwnedProject = Annotated[Project, Depends(require_project_owner)]
+
+
+async def require_project_viewer(
+    project_id: uuid.UUID, user: CurrentUser, db: SessionDep
+) -> Project:
+    """The project in the path if the caller owns it or it is shared with their
+    email address (W4-01; TDD §8, "Supervisor access"). Only routes that read
+    depend on this; every route that changes something, starts work or spends the
+    owner's quota keeps `OwnedProject`. Not shared answers the same 404."""
+    project = await ProjectRepository(db).get_for_viewer(project_id, user.id, user.email)
+    if project is None:
+        raise ApiError(404, "project_not_found", "No such project.")
+    return project
+
+
+ViewableProject = Annotated[Project, Depends(require_project_viewer)]

@@ -108,7 +108,7 @@ function world(session: "valid" | "none" | "admin" = "valid") {
 }
 
 function renderAt(path: string) {
-  render(
+  return render(
     <MemoryRouter initialEntries={[path]}>
       <App queryClient={createQueryClient()} />
     </MemoryRouter>,
@@ -273,6 +273,29 @@ test.each(["light", "dark"] as const)(
     fake.on(`GET /api/v1/audits/${later.run_id}/report`, () => json(200, later));
     renderAt(`/projects/${PROJECT.id}/audits/${later.run_id}/compare`);
     await screen.findByRole("region", { name: /^Still open/ });
+    expect(await seriousViolations()).toEqual([]);
+    setTheme("system");
+  },
+);
+
+test.each(["light", "dark"] as const)(
+  "a supervisor's project and workbench have no serious violation (%s)",
+  async (theme) => {
+    setTheme(theme);
+    const fake = world();
+    fake.projects[0] = { ...fake.projects[0]!, role: "supervisor", owner: "lena@uni.example" };
+    fake.comments[RUN] = [
+      {
+        id: "c1", claim_id: report.claims[0]!.claim_id, author: "Lena", body: "Check the split.",
+        created_at: "2026-12-26T09:00:00Z", mine: false, can_delete: false,
+      },
+    ];
+    const first = renderAt(`/projects/${PROJECT.id}`);
+    await screen.findByRole("note");
+    expect(await seriousViolations()).toEqual([]);
+    first.unmount();
+    renderAt(`/projects/${PROJECT.id}/audits/${RUN}?claim=${report.claims[0]!.claim_id}`);
+    await screen.findByText("Check the split.");
     expect(await seriousViolations()).toEqual([]);
     setTheme("system");
   },

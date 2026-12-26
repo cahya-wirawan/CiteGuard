@@ -70,6 +70,31 @@ export interface Project {
   id: string;
   title: string;
   created_at: string;
+  /** `supervisor` for a project shared with you (W4-01): read and comment only. */
+  role: "owner" | "supervisor";
+  /** For a shared project, the owner's name or email address. */
+  owner: string | null;
+}
+
+/** An address the owner shared the project with (W4-01, supervisor access). */
+export interface ProjectShare {
+  id: string;
+  email: string;
+  created_at: string;
+  /** An active account has this address, so the share is in use. */
+  has_account: boolean;
+}
+
+/** A note on one claim of a run, by the owner or a supervisor (W4-01). */
+export interface FindingComment {
+  id: string;
+  claim_id: string;
+  /** The author's display name, or their email address. */
+  author: string;
+  body: string;
+  created_at: string;
+  mine: boolean;
+  can_delete: boolean;
 }
 
 /** papers.ingest_status (TDD §5.0): PENDING until the paper's chunks are stored. */
@@ -457,6 +482,31 @@ export const api = {
   getProject: (id: string) => request<Project>(`/projects/${encodeURIComponent(id)}`),
 
   createProject: (title: string) => request<Project>("/projects", json({ title })),
+
+  listShares: async (projectId: string): Promise<ProjectShare[]> =>
+    (await request<{ items: ProjectShare[] }>(`/projects/${encodeURIComponent(projectId)}/shares`)).items,
+
+  shareProject: (projectId: string, email: string) =>
+    request<ProjectShare>(`/projects/${encodeURIComponent(projectId)}/shares`, json({ email })),
+
+  unshareProject: (projectId: string, shareId: string) =>
+    request<void>(`/projects/${encodeURIComponent(projectId)}/shares/${encodeURIComponent(shareId)}`, {
+      method: "DELETE",
+    }),
+
+  listComments: async (runId: string): Promise<FindingComment[]> =>
+    (await request<{ items: FindingComment[] }>(`/audits/${encodeURIComponent(runId)}/comments`)).items,
+
+  addComment: (runId: string, claimId: string, body: string) =>
+    request<FindingComment>(
+      `/audits/${encodeURIComponent(runId)}/claims/${encodeURIComponent(claimId)}/comments`,
+      json({ body }),
+    ),
+
+  deleteComment: (runId: string, commentId: string) =>
+    request<void>(`/audits/${encodeURIComponent(runId)}/comments/${encodeURIComponent(commentId)}`, {
+      method: "DELETE",
+    }),
 
   listPapers: async (projectId: string): Promise<Paper[]> =>
     (await request<{ items: Paper[] }>(`/projects/${encodeURIComponent(projectId)}/papers`))

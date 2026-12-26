@@ -163,6 +163,21 @@ class Project(UUIDv7TimestampMixin, Base):
     settings: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
 
 
+class ProjectShare(UUIDv7TimestampMixin, Base):
+    """Read access to a project for someone else, such as a supervisor (W4-01; TDD
+    §8, "Supervisor access"). It names an email address, not an account: whoever
+    holds an active account with that address can read the project and comment on
+    its findings, now or once they have signed up. The owner removes the row to
+    take the access back."""
+
+    __tablename__ = "project_shares"
+    __table_args__ = (UniqueConstraint("project_id", "email", name="uq_project_shares_project_id"),)
+
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"))
+    # Normalised as users.email is (`normalize_email`), so the two compare as text.
+    email: Mapped[str] = mapped_column(Text, index=True)
+
+
 class ThesisFile(UUIDv7TimestampMixin, Base):
     __tablename__ = "thesis_files"
     __table_args__ = (
@@ -308,6 +323,21 @@ class ClaimAudit(UUIDv7TimestampMixin, Base):
     cache_hit: Mapped[bool] = mapped_column(server_default=text("false"))
     confidence: Mapped[float]
     verdict_payload: Mapped[dict[str, Any]] = mapped_column(JSONB)
+
+
+class FindingComment(UUIDv7TimestampMixin, Base):
+    """A note on one claim of a run, by the project's owner or a supervisor it is
+    shared with (W4-01; TDD §8, "Supervisor access"). Plain text, never sent to a
+    model."""
+
+    __tablename__ = "finding_comments"
+    __table_args__ = (CheckConstraint("char_length(body) BETWEEN 1 AND 4000", name="body_length"),)
+
+    claim_audit_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("claim_audits.id", ondelete="CASCADE"), index=True
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    body: Mapped[str] = mapped_column(Text)
 
 
 class AuditEvent(UUIDv7TimestampMixin, Base):

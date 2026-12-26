@@ -35,7 +35,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.deps import PublisherDep, SessionDep, SettingsDep
 from app.api.errors import ApiError
 from app.api.usage import quota_error
-from app.auth.deps import CurrentUser, OwnedProject
+from app.auth.deps import CurrentUser, OwnedProject, ViewableProject
 from app.db.base import generate_uuidv7
 from app.db.models import GraphStatus, IngestStatus, Paper, User
 from app.db.repositories import PaperRepository
@@ -109,7 +109,7 @@ def _blank_to_none(value: str | None) -> str | None:
 
 
 @router.get("/{project_id}/papers")
-async def list_papers(project: OwnedProject, db: SessionDep) -> PaperList:
+async def list_papers(project: ViewableProject, db: SessionDep) -> PaperList:
     """The project's papers by cite key, with their ingestion state."""
     rows = await PaperRepository(db).list_with_chunk_counts(project.id)
     return PaperList(items=[PaperOut.of(paper, count) for paper, count in rows])

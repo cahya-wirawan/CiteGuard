@@ -30,7 +30,7 @@ from sqlalchemy import select
 
 from app.api.deps import SessionDep
 from app.api.errors import ApiError
-from app.auth.deps import CurrentUser, OwnedProject
+from app.auth.deps import CurrentUser, ViewableProject
 from app.db.models import ClaimAudit, Project
 from app.db.repositories import AuditRunRepository
 from app.graph.views import GraphViews
@@ -69,7 +69,7 @@ def graph_views(request: Request) -> GraphViews:
 async def get_claim_lineage(
     run_id: uuid.UUID, claim_id: uuid.UUID, user: CurrentUser, db: SessionDep, request: Request
 ) -> ClaimLineage:
-    run = await AuditRunRepository(db).get_for_owner(run_id, user.id)
+    run = await AuditRunRepository(db).get_for_viewer(run_id, user.id, user.email)
     if run is None:
         raise ApiError(404, "audit_not_found", "No such audit.")
     claim = await db.scalar(
@@ -107,7 +107,7 @@ async def get_claim_lineage(
     responses={503: {"description": "Neo4j is not reachable"}},
 )
 async def get_project_graph(
-    project: OwnedProject,
+    project: ViewableProject,
     db: SessionDep,
     request: Request,
     relation: Annotated[

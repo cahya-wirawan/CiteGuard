@@ -10,6 +10,8 @@ import { Link } from "react-router";
 import { groupClaims, locateGroups, VARIANT_LABEL, variantOf } from "@/audit/claims";
 import { EvidenceInspector } from "@/audit/EvidenceInspector";
 import type { LoadLineage } from "@/audit/LineageView";
+import { Comments } from "@/audit/Comments";
+import type { CommentsControl } from "@/audit/comments";
 import { PatchPanel } from "@/audit/PatchPanel";
 import type { AuditReport } from "@/audit/report";
 import type { PatchReviewControl } from "@/audit/review";
@@ -33,6 +35,10 @@ export interface WorkbenchProps {
   pending?: PendingClaim[];
   /** Below the panes, such as the live run's telemetry drawer. */
   footer?: ReactNode;
+  /** The run's comments (`useComments`); no comment section without it (W4-01). */
+  comments?: CommentsControl;
+  /** The caller supervises the project: revisions are read, not reviewed (W4-01). */
+  supervising?: boolean;
 }
 
 const NO_PENDING: PendingClaim[] = [];
@@ -72,6 +78,8 @@ export function Workbench({
   badge,
   review,
   loadLineage,
+  comments,
+  supervising = false,
   pending = NO_PENDING,
   footer,
 }: WorkbenchProps) {
@@ -240,7 +248,18 @@ export function Workbench({
           />
         </Pane>
         <Pane id="pane-revision" title="Revision" className="lg:border-l" scroll>
-          <PatchPanel claims={report.claims} claim={claim} onSelect={onSelect} review={review} />
+          <PatchPanel
+            claims={report.claims}
+            claim={claim}
+            onSelect={onSelect}
+            review={review}
+            supervising={supervising}
+          />
+          {claim && comments && (
+            <div className="mt-5">
+              <Comments key={claim.claim_id} claimId={claim.claim_id} control={comments} />
+            </div>
+          )}
         </Pane>
       </main>
       {footer}

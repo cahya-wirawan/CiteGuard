@@ -20,10 +20,12 @@ from app.db.models import (
     AuthorMemory,
     ClaimAudit,
     ExtractionCache,
+    FindingComment,
     Paper,
     PaperChunk,
     Plan,
     Project,
+    ProjectShare,
     RefreshToken,
     RevisionPatch,
     ThesisAudit,
@@ -39,10 +41,12 @@ from app.db.repositories import (
     AuthorMemoryRepository,
     ClaimAuditRepository,
     ExtractionCacheRepository,
+    FindingCommentRepository,
     PaperChunkRepository,
     PaperRepository,
     PlanRepository,
     ProjectRepository,
+    ProjectShareRepository,
     RefreshTokenRepository,
     Repository,
     RevisionPatchRepository,
@@ -170,6 +174,16 @@ FACTORIES: dict[str, tuple[type[Repository[Any]], Callable[[Graph], Base]]] = {
             title="Second thesis",
             lightrag_workspace="ws-2",
             settings={"max_concurrency": 4},
+        ),
+    ),
+    "project_shares": (
+        ProjectShareRepository,
+        lambda g: ProjectShare(project_id=g.project.id, email="supervisor@uni.example"),
+    ),
+    "finding_comments": (
+        FindingCommentRepository,
+        lambda g: FindingComment(
+            claim_audit_id=g.claim.id, author_id=g.user.id, body="Check the table on p. 4."
         ),
     ),
     "thesis_audits": (
